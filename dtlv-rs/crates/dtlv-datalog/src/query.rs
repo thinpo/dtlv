@@ -1,5 +1,6 @@
 //! Datalog query execution, semi-naive rule evaluation, aggregation, built-ins, and `PreparedQuery`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use dtlv_codec::{decode_ave_entity, decode_value, encode_av_prefix, encode_ea_prefix, encode_eav_key, EntityId, Value};
@@ -67,14 +68,41 @@ impl<'conn> PreparedQuery<'conn> {
 
     pub fn execute_inputs(&self, rtxn: &ReadTxn<'_>, inputs: &[QueryInput]) -> Result<QueryResult, DatalogError> {
         let seed = seed_envs(&self.parsed.in_bindings, inputs)?;
-        let rule_tables = if self.rule_map.is_empty() {
-            HashMap::new()
+        let (rule_tables, clauses) = if self.rule_map.is_empty() {
+            (HashMap::new(), Cow::Borrowed(&self.parsed.clauses[..]))
         } else {
-            self.conn.eval_all_rules(rtxn, &self.rule_map)?
+            // Scalar :in values become constants in top-level rule calls, so the magic-set rewrite can apply.
+            // shortcut: rewrites per execution (no per-adornment cache); rewriting is linear in rules, cache if profiling shows it.
+            let consts: HashMap<&str, &Value> = self
+                .parsed
+                .in_bindings
+                .iter()
+                .zip(inputs)
+                .filter_map(|(b, i)| match (b, i) {
+                    (InBinding::Scalar(v), QueryInput::Scalar(x)) => Some((v.as_str(), x)),
+                    _ => None,
+                })
+                .collect();
+            let mut rewritten = self.parsed.clauses.clone();
+            for clause in rewritten.iter_mut() {
+                if let Clause::RuleCall(_, args) = clause {
+                    for arg in args.iter_mut() {
+                        let ExprTerm::Var(v) = arg else { continue };
+                        if let Some(x) = consts.get(v.as_str()) {
+                            *arg = ExprTerm::Val((*x).clone());
+                        }
+                    }
+                }
+            }
+            let (eval_rules, clauses) = self.conn.demand_rules(&self.rule_map, rewritten);
+            let rule_tables = if eval_rules.is_empty() {
+                HashMap::new()
+            } else {
+                self.conn.eval_all_rules(rtxn, &eval_rules)?
+            };
+            (rule_tables, Cow::Owned(clauses))
         };
-        let envs = self
-            .conn
-            .eval_clauses(rtxn, &self.parsed.clauses, seed, &rule_tables)?;
+        let envs = self.conn.eval_clauses(rtxn, &clauses, seed, &rule_tables)?;
         self.conn.finalize_query_result(rtxn, &self.parsed, envs)
     }
 }

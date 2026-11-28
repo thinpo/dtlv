@@ -145,3 +145,31 @@ fn demand_driven_query_is_much_cheaper_than_the_full_closure() {
     assert!(demand_time * 5 < full_time, "demand {demand_time:?} not clearly cheaper than full {full_time:?}");
     assert!(demand_time < Duration::from_secs(60));
 }
+
+#[test]
+fn prepared_query_matches_full_evaluation() {
+    let conn = graph(&[(1, 2), (2, 3), (3, 4), (1, 5), (5, 6), (6, 1), (7, 8)]);
+    let prepared = conn.prepare_query("[:find [?b ...] :in $ ?src :where (reach ?src ?b)]", RULES).unwrap();
+    for src in [1, 2, 5, 7, 8, 99] {
+        let rtxn = conn.read_txn().unwrap();
+        let got = singles(prepared.execute(&rtxn, &[Value::I64(src)]).unwrap());
+        assert_eq!(got, oracle_from(&conn, src), "source {src}");
+    }
+}
+
+#[test]
+fn prepared_demand_query_is_much_cheaper_than_full_closure() {
+    let edges: Vec<(i64, i64)> = (0..300).map(|i| (i, i + 1)).collect();
+    let conn = graph(&edges);
+    let prepared = conn.prepare_query("[:find [?b ...] :in $ ?src :where (reach ?src ?b)]", RULES).unwrap();
+    let rtxn = conn.read_txn().unwrap();
+    let t = Instant::now();
+    let demand = singles(prepared.execute(&rtxn, &[Value::I64(290)]).unwrap());
+    let demand_time = t.elapsed();
+    assert_eq!(demand.len(), 10, "290 reaches 291..=300");
+    let t = Instant::now();
+    let full = pairs(conn.q_str_with_rules(&rtxn, "[:find ?a ?b :where (reach ?a ?b)]", &[], RULES).unwrap());
+    let full_time = t.elapsed();
+    println!("prepared demand-driven {demand_time:?} vs full closure {full_time:?} ({} pairs)", full.len());
+    assert!(demand_time * 5 < full_time, "demand {demand_time:?} not clearly cheaper than full {full_time:?}");
+}

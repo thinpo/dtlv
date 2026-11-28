@@ -49,6 +49,12 @@ the access path actually used.
 
 ### 1.2 Magic sets on prepared queries
 
+Status: done. `execute_inputs` substitutes scalar `:in` values into top-level rule calls and runs the same
+`demand_rules` rewrite as `q_str_inputs`, once per execution. Not done: the per-adornment cache (rewriting is linear in
+rules) and collection/relation inputs (they still evaluate rules in full). Tests: `magic_sets_test` (`prepared_*`).
+
+Original notes:
+
 `PreparedQuery` parses the template once. Its inputs are variables at prepare time, so `demand_rules` sees no
 constants and never rewrites them. Two parts:
 
@@ -87,8 +93,8 @@ These are independent of 1.1 and 1.2 and can be taken in any order after them.
 ## 3. Order of work
 
 1. Decide the EAV zero question (section 2). The AVE part is done.
-2. Join shapes (1.1), tests first. This is the largest remaining optimizer item.
-3. Magic sets on prepared queries (1.2).
+2. Join shapes (1.1): done.
+3. Magic sets on prepared queries (1.2): done.
 5. Smaller items in 1.3, by value to users.
 
 Each step is a separate branch, a test-first change, a workspace run, and a commit to `master`, per the standing
