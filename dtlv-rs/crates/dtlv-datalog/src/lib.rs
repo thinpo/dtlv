@@ -754,11 +754,16 @@ impl Conn {
         Ok(())
     }
 
-    /// Makes the store durable, then drops the log, which is no longer needed for recovery.
+    /// Makes the store durable, then drops the log, which is no longer needed for recovery. Also saves the
+    /// vector graph so a restart does not rebuild it.
     pub fn checkpoint(&self) -> Result<(), DatalogError> {
         if let Some(log) = self.wal.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             self.store.sync()?;
             log.truncate()?;
+        }
+        let mut wtxn = self.store.write_txn()?;
+        if self.vec_idx.persist_graph(&mut wtxn)? {
+            wtxn.commit()?;
         }
         Ok(())
     }

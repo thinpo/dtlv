@@ -233,3 +233,167 @@ impl Hnsw {
             .collect()
     }
 }
+
+const FORMAT: u8 = 1;
+
+fn metric_byte(metric: Metric) -> u8 {
+    match metric {
+        Metric::Cosine => 0,
+        Metric::Euclidean => 1,
+        Metric::DotProduct => 2,
+    }
+}
+
+/// Bounds-checked little-endian reader for `Hnsw::from_bytes`.
+struct Reader<'a> {
+    b: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let end = self.at.checked_add(n)?;
+        let s = self.b.get(self.at..end)?;
+        self.at = end;
+        Some(s)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        self.take(1).map(|s| s[0])
+    }
+    fn u32(&mut self) -> Option<u32> {
+        Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+    fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+    fn f32(&mut self) -> Option<f32> {
+        Some(f32::from_le_bytes(self.take(4)?.try_into().ok()?))
+    }
+}
+
+impl Hnsw {
+    /// Serializes the graph, tombstones included, so `from_bytes` restores it exactly.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let dim = self.vecs.first().map_or(0, Vec::len);
+        let mut out = vec![FORMAT, metric_byte(self.metric)];
+        out.extend_from_slice(&(self.ids.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(dim as u32).to_le_bytes());
+        out.extend_from_slice(&self.entry.unwrap_or(u32::MAX).to_le_bytes());
+        out.extend_from_slice(&(self.max_level as u32).to_le_bytes());
+        out.extend_from_slice(&(self.dead as u32).to_le_bytes());
+        for i in 0..self.ids.len() {
+            out.extend_from_slice(&self.ids[i].to_le_bytes());
+            out.push(u8::from(self.alive[i]));
+            for f in &self.vecs[i] {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+            out.extend_from_slice(&(self.links[i].len() as u32).to_le_bytes());
+            for layer in &self.links[i] {
+                out.extend_from_slice(&(layer.len() as u32).to_le_bytes());
+                for n in layer {
+                    out.extend_from_slice(&n.to_le_bytes());
+                }
+            }
+        }
+        out
+    }
+
+    /// Restores a graph written by `to_bytes`. Returns `None` for anything malformed, so callers can rebuild.
+    pub fn from_bytes(metric: Metric, b: &[u8]) -> Option<Hnsw> {
+        let mut r = Reader { b, at: 0 };
+        if r.u8()? != FORMAT || r.u8()? != metric_byte(metric) {
+            return None;
+        }
+        let n = r.u32()? as usize;
+        let dim = r.u32()? as usize;
+        let entry = match r.u32()? {
+            u32::MAX => None,
+            e => Some(e),
+        };
+        if entry.is_some_and(|e| e as usize >= n) {
+            return None;
+        }
+        let max_level = r.u32()? as usize;
+        let dead = r.u32()? as usize;
+        let mut g = Hnsw {
+            metric,
+            ids: Vec::new(),
+            vecs: Vec::new(),
+            links: Vec::new(),
+            entry,
+            max_level,
+            alive: Vec::new(),
+            slot: HashMap::new(),
+            dead,
+        };
+        for i in 0..n {
+            let eid = r.u64()?;
+            let live = match r.u8()? {
+                0 => false,
+                1 => true,
+                _ => return None,
+            };
+            let mut vec = Vec::new();
+            for _ in 0..dim {
+                vec.push(r.f32()?);
+            }
+            let layers = r.u32()? as usize;
+            let mut node_links = Vec::new();
+            for _ in 0..layers {
+                let count = r.u32()? as usize;
+                let mut layer = Vec::new();
+                for _ in 0..count {
+                    let nb = r.u32()?;
+                    if nb as usize >= n {
+                        return None;
+                    }
+                    layer.push(nb);
+                }
+                node_links.push(layer);
+            }
+            if live && g.slot.insert(eid, i as u32).is_some() {
+                return None;
+            }
+            g.ids.push(eid);
+            g.vecs.push(vec);
+            g.links.push(node_links);
+            g.alive.push(live);
+        }
+        if r.at != b.len() {
+            return None;
+        }
+        Some(g)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Hnsw {
+        let items: Vec<(EntityId, Vec<f32>)> = (1..=80u64)
+            .map(|e| (e, vec![(e as f32 * 0.37).sin() * 10.0, (e as f32 * 0.11).cos() * 10.0]))
+            .collect();
+        let mut g = Hnsw::build(Metric::Euclidean, items);
+        g.remove(7);
+        g.upsert(9, vec![3.0, 4.0]);
+        g
+    }
+
+    #[test]
+    fn bytes_roundtrip_and_truncation() {
+        let g = sample();
+        let bytes = g.to_bytes();
+        let back = Hnsw::from_bytes(Metric::Euclidean, &bytes).expect("roundtrip");
+        for q in [[0.5_f32, 0.5], [-4.0, 9.0], [3.0, 4.0]] {
+            assert_eq!(g.search(&q, 5, 32), back.search(&q, 5, 32));
+        }
+        assert!(Hnsw::from_bytes(Metric::Cosine, &bytes).is_none());
+        for len in 0..bytes.len() {
+            assert!(Hnsw::from_bytes(Metric::Euclidean, &bytes[..len]).is_none(), "len {len}");
+        }
+        let mut long = bytes.clone();
+        long.push(0);
+        assert!(Hnsw::from_bytes(Metric::Euclidean, &long).is_none());
+    }
+}

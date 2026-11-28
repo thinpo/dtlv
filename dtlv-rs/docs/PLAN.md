@@ -71,7 +71,7 @@ Known limits to keep: rules with `or`, `not`, or nested queries still fall back 
 
 ### 1.3 Smaller open items (in `PARITY.md`)
 
-- Vector index: persisted graph (today the graph is rebuilt from the log or vectors after restart), quantization,
+- Vector index: persisted graph done (`persist_graph`, saved by `Conn::checkpoint`), quantization,
   and `vec-neighbors` as a query function.
 - Idoc: array values inside patterns (today patterns may not contain arrays).
 - Transactions: `with` simulation and `:db/ensure`.
@@ -87,8 +87,8 @@ These are independent of 1.1 and 1.2 and can be taken in any order after them.
 - **Live WAL abort path: tested.** A test-only switch makes the next store commit fail after its log record is
   appended. The test checks the failed transaction is invisible, the log holds an abort marker, the connection keeps
   working, and the aborted record is not replayed after restart (`wal_abort_tests` in `lib.rs`).
-- **Vector graph after restart** is rebuilt from scratch on the first large search, which is O(n log n) and was about
-  49 s debug for 20k vectors. Persisting the graph (see 1.3) removes that cost.
+- **Vector graph after restart** was rebuilt from scratch on the first large search (about 49 s debug for 20k
+  vectors). Fixed once a checkpoint has saved the graph (`persist_graph`, see 1.3); without a checkpoint the rebuild still happens.
 
 ## 3. Order of work
 

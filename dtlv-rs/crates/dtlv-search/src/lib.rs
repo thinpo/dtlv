@@ -26,6 +26,8 @@ const EF_SEARCH: usize = 64;
 /// How many versions of vector writes are kept for incremental graph updates.
 const LOG_RETENTION: u64 = 4096;
 const VERSION_KEY: &[u8] = b"version";
+/// Persisted graph: big-endian version followed by `Hnsw::to_bytes`.
+const GRAPH_KEY: &[u8] = b"graph";
 const OP_UPSERT: u8 = 0;
 const OP_REMOVE: u8 = 1;
 
@@ -36,6 +38,8 @@ pub struct VectorStats {
     pub rebuilds: u64,
     /// Searches that brought the cached graph up to date by replaying logged writes.
     pub incremental_updates: u64,
+    /// Graphs restored from the persisted copy instead of built.
+    pub loaded: u64,
 }
 
 /// LMDB-persisted vector index for entity embeddings (entity resolution & semantic lookup).
@@ -52,6 +56,7 @@ pub struct VectorIndex {
     graph: RwLock<Option<(u64, Hnsw)>>,
     rebuilds: AtomicU64,
     incremental: AtomicU64,
+    loaded: AtomicU64,
 }
 
 impl VectorIndex {
@@ -67,6 +72,7 @@ impl VectorIndex {
             graph: RwLock::new(None),
             rebuilds: AtomicU64::new(0),
             incremental: AtomicU64::new(0),
+            loaded: AtomicU64::new(0),
         })
     }
 
@@ -74,6 +80,7 @@ impl VectorIndex {
         VectorStats {
             rebuilds: self.rebuilds.load(Ordering::Relaxed),
             incremental_updates: self.incremental.load(Ordering::Relaxed),
+            loaded: self.loaded.load(Ordering::Relaxed),
         }
     }
 
@@ -112,6 +119,18 @@ impl VectorIndex {
         let mut op = vec![OP_REMOVE];
         op.extend_from_slice(&eid.to_be_bytes());
         self.record(wtxn, &op)
+    }
+
+    /// Writes the cached graph under `GRAPH_KEY`. Returns `false` when no graph is cached.
+    pub fn persist_graph(&self, wtxn: &mut WriteTxn<'_>) -> Result<bool, KvError> {
+        let guard = self.graph.read().unwrap_or_else(|e| e.into_inner());
+        let Some((v, graph)) = guard.as_ref() else {
+            return Ok(false);
+        };
+        let mut val = v.to_be_bytes().to_vec();
+        val.extend_from_slice(&graph.to_bytes());
+        self.meta.put(wtxn, GRAPH_KEY, &val)?;
+        Ok(true)
     }
 
     pub fn dump_vecs(&self, rtxn: &ReadTxn<'_>) -> Result<Vec<(EntityId, Vec<f32>)>, KvError> {
@@ -161,6 +180,18 @@ impl VectorIndex {
             }
         }
         let mut guard = self.graph.write().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none()
+            && let Some(b) = self.meta.get(rtxn, GRAPH_KEY)?
+            && let Some(head) = b.get(..8)
+        {
+            let v = u64::from_be_bytes(head.try_into().unwrap());
+            if v <= version
+                && let Some(graph) = Hnsw::from_bytes(self.metric, &b[8..])
+            {
+                *guard = Some((v, graph));
+                self.loaded.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         let mut current = false;
         if let Some((v0, graph)) = guard.as_mut() {
             if *v0 == version {
