@@ -14,7 +14,13 @@ Today a datom clause in `eval_clauses` is one of: entity bound (one EAV lookup o
 bound and indexed (one AVE prefix per binding); value bound and unindexed (hash probe, built once per clause); or
 neither bound (attribute scan, shared once per clause, then a nested loop over bindings x rows).
 
-Open shapes:
+Status: done. A datom clause's only variables are `e` and `v`, so "neither side bound" shares nothing with the
+bindings and the cross product is the correct result; a value bound by an earlier clause takes the hash probe; indexed
+and entity-bound lookups are memoized per distinct key. `explain` now reports the path evaluation uses (`HashProbe`
+for a bound value on an unindexed attribute, `AevScan` for a free clause). Not done: a scan counter for asserting
+probe counts in tests (guards are time-based).
+
+Original notes:
 
 - **Neither side bound, shared variables with the bindings.** Example: `[?a :l/x ?v] [?b :r/x ?v]` where `?v` is bound
   only by the first clause and the second clause's value is free. Plan: a general hash join. Build a table over the

@@ -70,5 +70,15 @@ fn constant_entity_patterns_are_planned_before_scans() {
     let rtxn = c.read_txn().unwrap();
     let plan = c.explain(&rtxn, r#"[:find ?n :where [?e :p/name ?n] [1 :p/name ?m]]"#, &[]).unwrap();
     assert_eq!(plan[0].access, Access::EavPrefix, "{plan:?}");
-    assert_eq!(plan[1].access, Access::EavScan, "{plan:?}");
+    assert_eq!(plan[1].access, Access::AevScan, "{plan:?}");
+}
+
+#[test]
+fn explain_reports_hash_probe_for_unindexed_value() {
+    let c = conn();
+    let rtxn = c.read_txn().unwrap();
+    // :p/name is not indexed, so the second clause scans the attribute and probes by the bound ?n.
+    let plan = c.explain(&rtxn, r#"[:find ?e :where [?x :p/name ?n] [?e :p/name ?n]]"#, &[]).unwrap();
+    assert_eq!(plan[0].access, Access::AevScan, "{plan:?}");
+    assert_eq!(plan[1].access, Access::HashProbe, "{plan:?}");
 }

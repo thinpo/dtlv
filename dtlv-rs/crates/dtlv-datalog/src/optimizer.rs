@@ -27,8 +27,10 @@ pub enum Access {
     EavPrefix,
     /// Indexed attribute and value: an AVE range.
     AveRange,
-    /// Nothing narrows the search: scan EAV and filter by attribute.
-    EavScan,
+    /// Value known but attribute not indexed: scan the attribute once and probe a hash table by value.
+    HashProbe,
+    /// Entity and value free: scan the attribute's AEV prefix.
+    AevScan,
     /// A clause that is not a datom pattern (predicate, function, negation, rule, full-text, idoc).
     Other,
 }
@@ -175,7 +177,8 @@ impl Conn {
                 (Some(r), ExprTerm::Val(val)) => (self.count_capped(r, aid, val)?.max(1), Access::AveRange),
                 _ => (10, Access::AveRange),
             },
-            _ => (SCAN_COST, Access::EavScan),
+            (false, true) => (SCAN_COST, Access::HashProbe),
+            _ => (SCAN_COST, Access::AevScan),
         })
     }
 
