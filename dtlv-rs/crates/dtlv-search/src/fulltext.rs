@@ -44,6 +44,8 @@ pub enum Query {
     Text(String),
     Term(String),
     Phrase(String),
+    /// Any indexed term starting with this string (matched exactly, not analyzed).
+    Prefix(String),
     And(Vec<Query>),
     Or(Vec<Query>),
     Not(Box<Query>),
@@ -323,6 +325,24 @@ impl FullTextIndex {
             }
             Query::Term(term) => Ok(Self::collapse(self.term_docs(rtxn, term, stats)?)),
             Query::Phrase(text) => Ok(Self::collapse(self.eval_phrase(rtxn, text, stats)?)),
+            Query::Prefix(prefix) => {
+                let mut out: HashMap<EntityId, f64> = HashMap::new();
+                if prefix.is_empty() {
+                    return Ok(out);
+                }
+                // Posting keys are `term ++ 0x00 ++ doc`, so the term is everything before the first 0x00.
+                let mut terms = std::collections::BTreeSet::new();
+                for item in self.postings.prefix_iter(rtxn, prefix.as_bytes())? {
+                    let (k, _) = item?;
+                    if let Some(term) = k.iter().position(|&b| b == 0).and_then(|end| std::str::from_utf8(&k[..end]).ok()) {
+                        terms.insert(term.to_string());
+                    }
+                }
+                for term in terms {
+                    merge_or(&mut out, Self::collapse(self.term_docs(rtxn, &term, stats)?));
+                }
+                Ok(out)
+            }
             Query::Or(qs) => {
                 let mut out = HashMap::new();
                 for sub in qs {

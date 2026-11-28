@@ -46,7 +46,7 @@ Source of truth: `datalevin/src` (Clojure) and `datalevin/src/rust` (codecs).
 | Search | English Snowball (Porter2) stemming, `FtsConfig` (fixed before indexing) | done |
 | Search | boolean `and` / `or` / `not` and positional `phrase` queries (`Query`, `Conn::fulltext_query`) | done |
 | Search | `fulltext` clause accepts `:and`/`:or`/`:not`, `{:phrase}`, `{:term}`, and bound string variables | done |
-| Search | fuzzy and prefix terms, custom analyzers, doc-filter, paging | todo |
+| Search | fuzzy terms, doc-filter, paging (prefix terms `{:prefix "..."}` and custom analyzers done) | todo |
 | Vector | exact top-k over 3 metrics (used below 512 vectors) | done |
 | Vector | in-memory HNSW for indexes above 512 vectors, rebuilt after writes (version-checked) | done |
 | Vector | incremental graph maintenance (log replay, tombstones, rebuild fallback) | done |

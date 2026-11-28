@@ -403,14 +403,15 @@ fn parse_escape(opts: &Edn) -> Result<char, ParseError> {
     Err(ParseError::InvalidQuery("like options must be {:escape \"c\"}".into()))
 }
 
-/// Converts a full-text query literal: a string, `{:phrase "..."}`, `{:term "..."}`, or `[:and|:or|:not ...]`.
+/// Converts a full-text query literal: a string, `{:phrase "..."}`, `{:term "..."}`, `{:prefix "..."}`, or `[:and|:or|:not ...]`.
 fn edn_to_fts(edn: &Edn) -> Result<FtsQuery, ParseError> {
     match edn {
         Edn::Str(s) => Ok(FtsQuery::Text(s.clone())),
         Edn::Map(pairs) if pairs.len() == 1 => match (&pairs[0].0, &pairs[0].1) {
             (Edn::Keyword(k), Edn::Str(s)) if k == ":phrase" => Ok(FtsQuery::Phrase(s.clone())),
             (Edn::Keyword(k), Edn::Str(s)) if k == ":term" => Ok(FtsQuery::Term(s.clone())),
-            _ => Err(ParseError::InvalidQuery("full-text map must be {:phrase \"...\"} or {:term \"...\"}".into())),
+            (Edn::Keyword(k), Edn::Str(s)) if k == ":prefix" => Ok(FtsQuery::Prefix(s.clone())),
+            _ => Err(ParseError::InvalidQuery("full-text map must be {:phrase \"...\"}, {:term \"...\"} or {:prefix \"...\"}".into())),
         },
         Edn::Vec(items) if !items.is_empty() => {
             let op = match &items[0] {

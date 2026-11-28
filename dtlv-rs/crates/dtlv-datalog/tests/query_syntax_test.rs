@@ -56,6 +56,15 @@ fn fulltext_boolean_and_phrase_in_edn() {
 }
 
 #[test]
+fn fulltext_prefix_in_edn() {
+    let conn = conn();
+    let q = r#"[:find ?e :where [(fulltext $ {:prefix "re"}) [[?e _ _]]]]"#;
+    assert_eq!(rel(&conn, q, &[]), vec![vec![Value::Ref(1)], vec![Value::Ref(2)]]);
+    let q = r#"[:find ?e :where [(fulltext $ {:prefix "she"}) [[?e _ _]]]]"#;
+    assert_eq!(rel(&conn, q, &[]), vec![vec![Value::Ref(2)]]);
+}
+
+#[test]
 fn fulltext_takes_a_bound_string_variable() {
     let conn = conn();
     let q = "[:find ?e :in $ ?q :where [(fulltext $ ?q) ?e]]";

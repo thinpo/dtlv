@@ -77,7 +77,7 @@ Known limits to keep: rules with `or`, `not`, or nested queries still fall back 
 - Transactions: `with` simulation and `:db/ensure`.
 - Schema: changing cardinality or uniqueness of an existing attribute in place.
 - Durability: segmented txlog, automatic checkpoints and retention, env flags for no-sync writes, group commit.
-- Search: fuzzy and prefix terms, custom analyzers, doc filters and paging.
+- Search: fuzzy terms, doc filters and paging (prefix terms and custom analyzers done).
 
 These are independent of 1.1 and 1.2 and can be taken in any order after them.
 
