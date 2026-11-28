@@ -22,7 +22,10 @@ fn conn() -> Conn {
         items.push(TxItem::Assert(None, vec![(":right/key".into(), k(key))]));
     }
     for (kk, n) in [("a", "one"), ("a", "two"), ("b", "three")] {
-        items.push(TxItem::Assert(None, vec![(":p/k".into(), k(kk)), (":p/n".into(), k(n))]));
+        items.push(TxItem::Assert(
+            None,
+            vec![(":p/k".into(), k(kk)), (":p/n".into(), k(n))],
+        ));
     }
     items.push(TxItem::Assert(None, vec![(":x/k".into(), k("a"))]));
     items.push(TxItem::Assert(None, vec![(":x/k".into(), k("b"))]));
@@ -40,7 +43,10 @@ fn derived_relations_join_and_aggregate_like_the_documented_example() {
                 [(q [:find ?key (count ?r) :where [?r :right/key ?key]] $) [[?key ?wr]]]
                 [(* ?wl ?wr) ?w]]"#;
     // Only k1 appears on both sides: 2 left rows times 3 right rows.
-    assert_eq!(c.q_str(&rtxn, q, &[]).unwrap(), QueryResult::Scalar(Some(Value::I64(6))));
+    assert_eq!(
+        c.q_str(&rtxn, q, &[]).unwrap(),
+        QueryResult::Scalar(Some(Value::I64(6)))
+    );
 }
 
 #[test]
@@ -57,7 +63,11 @@ fn correlated_nested_queries_run_per_outer_binding() {
     rows.sort_by_key(|r| format!("{r:?}"));
     assert_eq!(
         rows,
-        vec![vec![k("a"), k("one")], vec![k("a"), k("two")], vec![k("b"), k("three")]]
+        vec![
+            vec![k("a"), k("one")],
+            vec![k("a"), k("two")],
+            vec![k("b"), k("three")]
+        ]
     );
 }
 
@@ -65,7 +75,8 @@ fn correlated_nested_queries_run_per_outer_binding() {
 fn nested_column_count_must_match_the_outputs() {
     let c = conn();
     let rtxn = c.read_txn().unwrap();
-    let q = r#"[:find ?a :where [(q [:find ?key (count ?l) :where [?l :left/key ?key]] $) [[?a]]]]"#;
+    let q =
+        r#"[:find ?a :where [(q [:find ?key (count ?l) :where [?l :left/key ?key]] $) [[?a]]]]"#;
     let err = c.q_str(&rtxn, q, &[]).unwrap_err();
     assert!(matches!(err, DatalogError::Parse(_)), "got {err:?}");
 }

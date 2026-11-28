@@ -13,13 +13,20 @@ fn report(label: &str, elapsed: Duration, bound: Duration) {
 
 #[test]
 fn transitive_closure_over_a_long_chain() {
-    let conn = Conn::open_mem(vec![AttrSpec::new(":e/to").many(), AttrSpec::new(":e/id").unique_identity()]).unwrap();
+    let conn = Conn::open_mem(vec![
+        AttrSpec::new(":e/to").many(),
+        AttrSpec::new(":e/id").unique_identity(),
+    ])
+    .unwrap();
     let n = 200i64;
     let items: Vec<TxItem> = (0..n)
         .map(|i| {
             TxItem::Assert(
                 None,
-                vec![(":e/id".into(), Value::I64(i)), (":e/to".into(), Value::I64(i + 1))],
+                vec![
+                    (":e/id".into(), Value::I64(i)),
+                    (":e/to".into(), Value::I64(i + 1)),
+                ],
             )
         })
         .collect();
@@ -30,8 +37,19 @@ fn transitive_closure_over_a_long_chain() {
     ]"#;
     let rtxn = conn.read_txn().unwrap();
     let t = Instant::now();
-    let r = conn.q_str_with_rules(&rtxn, "[:find (count ?b) . :where (reach 0 ?b)]", &[], rules).unwrap();
-    report("transitive closure, 200-node chain from one source", t.elapsed(), Duration::from_secs(60));
+    let r = conn
+        .q_str_with_rules(
+            &rtxn,
+            "[:find (count ?b) . :where (reach 0 ?b)]",
+            &[],
+            rules,
+        )
+        .unwrap();
+    report(
+        "transitive closure, 200-node chain from one source",
+        t.elapsed(),
+        Duration::from_secs(60),
+    );
     // Node 0 reaches nodes 1..=200 (201 is not stored as an entity, but it is a target).
     assert_eq!(r, QueryResult::Scalar(Some(Value::I64(n))));
 }
@@ -47,15 +65,24 @@ fn three_way_join_over_thousands_of_entities() {
     .unwrap();
     let mut items = Vec::new();
     for p in 0..200i64 {
-        items.push(TxItem::Assert(None, vec![(":p/name".into(), Value::Str(format!("p{p}")))]));
+        items.push(TxItem::Assert(
+            None,
+            vec![(":p/name".into(), Value::Str(format!("p{p}")))],
+        ));
     }
     for c in 0..200i64 {
-        items.push(TxItem::Assert(None, vec![(":c/name".into(), Value::Str(format!("c{c}")))]));
+        items.push(TxItem::Assert(
+            None,
+            vec![(":c/name".into(), Value::Str(format!("c{c}")))],
+        ));
     }
     for o in 0..5_000i64 {
         items.push(TxItem::Assert(
             None,
-            vec![(":o/cust".into(), Value::I64(o % 200)), (":o/prod".into(), Value::I64((o * 7) % 200))],
+            vec![
+                (":o/cust".into(), Value::I64(o % 200)),
+                (":o/prod".into(), Value::I64((o * 7) % 200)),
+            ],
         ));
     }
     conn.transact(&items).unwrap();
@@ -64,10 +91,17 @@ fn three_way_join_over_thousands_of_entities() {
     let q = r#"[:find (count ?o) . :where [?o :o/cust 5] [?o :o/prod ?p] [?pe :p/name ?n]]"#;
     let t = Instant::now();
     let r = conn.q_str(&rtxn, q, &[]).unwrap();
-    report("three-way join, selective first clause", t.elapsed(), Duration::from_secs(10));
+    report(
+        "three-way join, selective first clause",
+        t.elapsed(),
+        Duration::from_secs(10),
+    );
     assert_eq!(r, QueryResult::Scalar(Some(Value::I64(25))));
     let steps = conn.analyze(&rtxn, q, &[]).unwrap();
-    assert_eq!(steps[0].rows, 25, "the first step should bind only the 25 matching orders: {steps:?}");
+    assert_eq!(
+        steps[0].rows, 25,
+        "the first step should bind only the 25 matching orders: {steps:?}"
+    );
 }
 
 #[test]
@@ -83,7 +117,9 @@ fn vector_search_at_scale_with_interleaved_writes() {
     let dim = 16;
     let mut seed = 99u64;
     let mut rnd = move || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((seed >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0
     };
     let t = Instant::now();
@@ -101,7 +137,11 @@ fn vector_search_at_scale_with_interleaved_writes() {
         let rtxn = store.read_txn().unwrap();
         idx.search_vec(&rtxn, &q, 10).unwrap();
     }
-    report("first graph search (build)", t.elapsed(), Duration::from_secs(120));
+    report(
+        "first graph search (build)",
+        t.elapsed(),
+        Duration::from_secs(120),
+    );
 
     // Interleave small writes and searches; each search should replay, not rebuild.
     let t = Instant::now();
@@ -116,8 +156,15 @@ fn vector_search_at_scale_with_interleaved_writes() {
         let qq: Vec<f32> = (0..dim).map(|_| rnd()).collect();
         assert_eq!(idx.search_vec(&rtxn, &qq, 10).unwrap().len(), 10);
     }
-    report("50 rounds of 4 writes + search", t.elapsed(), Duration::from_secs(120));
+    report(
+        "50 rounds of 4 writes + search",
+        t.elapsed(),
+        Duration::from_secs(120),
+    );
     let stats: VectorStats = idx.stats();
-    assert_eq!(stats.rebuilds, 1, "interleaved small writes should not rebuild: {stats:?}");
+    assert_eq!(
+        stats.rebuilds, 1,
+        "interleaved small writes should not rebuild: {stats:?}"
+    );
     assert!(stats.incremental_updates >= 50, "{stats:?}");
 }

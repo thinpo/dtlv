@@ -3,13 +3,15 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use dtlv_codec::{
-    decode_value, encode_aev_key, encode_ave_key, encode_ea_prefix, encode_eav_key, encode_vae_key, AttrId,
-    CodecError, EntityId, Value,
+    AttrId, CodecError, EntityId, Value, decode_value, encode_aev_key, encode_ave_key,
+    encode_ea_prefix, encode_eav_key, encode_vae_key,
 };
 use dtlv_kv::{KvError, WriteTxn};
 
-use crate::idoc::{apply_patch, PatchOp};
-use crate::{fts_key, AttrSpec, Cardinality, Conn, DatalogError, Unique, APPLIED_LSN_KEY, NEXT_EID_KEY};
+use crate::idoc::{PatchOp, apply_patch};
+use crate::{
+    APPLIED_LSN_KEY, AttrSpec, Cardinality, Conn, DatalogError, NEXT_EID_KEY, Unique, fts_key,
+};
 
 #[derive(Debug, Clone)]
 pub enum EntityRef {
@@ -115,9 +117,15 @@ impl Conn {
     pub fn load_datoms(&self, datoms: &[(EntityId, String, Value)]) -> Result<(), DatalogError> {
         let mut by_eid: BTreeMap<EntityId, Vec<(String, Value)>> = BTreeMap::new();
         for (eid, attr, val) in datoms {
-            by_eid.entry(*eid).or_default().push((attr.clone(), val.clone()));
+            by_eid
+                .entry(*eid)
+                .or_default()
+                .push((attr.clone(), val.clone()));
         }
-        let items: Vec<TxItem> = by_eid.into_iter().map(|(eid, pairs)| TxItem::Assert(Some(eid), pairs)).collect();
+        let items: Vec<TxItem> = by_eid
+            .into_iter()
+            .map(|(eid, pairs)| TxItem::Assert(Some(eid), pairs))
+            .collect();
         self.transact(&items)?;
         Ok(())
     }
@@ -129,7 +137,8 @@ impl Conn {
             _ => 1,
         };
         if eid >= next {
-            self.meta.put(wtxn, NEXT_EID_KEY, &(eid + 1).to_be_bytes())?;
+            self.meta
+                .put(wtxn, NEXT_EID_KEY, &(eid + 1).to_be_bytes())?;
         }
         Ok(())
     }
@@ -293,7 +302,11 @@ impl Conn {
 
     /// Applies one transaction. Live writes are logged to the WAL (when attached) before the LMDB commit;
     /// replayed writes (`replay: Some(lsn)`) are not logged again and record `lsn` as applied.
-    pub(crate) fn run_tx(&self, items: &[TxItem], replay: Option<u64>) -> Result<Vec<EntityId>, DatalogError> {
+    pub(crate) fn run_tx(
+        &self,
+        items: &[TxItem],
+        replay: Option<u64>,
+    ) -> Result<Vec<EntityId>, DatalogError> {
         let mut wal_guard = if replay.is_none() {
             Some(self.wal.lock().unwrap_or_else(|e| e.into_inner()))
         } else {
@@ -348,7 +361,10 @@ impl Conn {
         Ok(())
     }
 
-    fn reject_tuple_writes<'n>(&self, names: impl IntoIterator<Item = &'n str>) -> Result<(), DatalogError> {
+    fn reject_tuple_writes<'n>(
+        &self,
+        names: impl IntoIterator<Item = &'n str>,
+    ) -> Result<(), DatalogError> {
         for name in names {
             if let Some(aid) = self.attr_ids.get(name)
                 && self.tuple_targets.contains(aid)
@@ -359,7 +375,12 @@ impl Conn {
         Ok(())
     }
 
-    fn apply_item(&self, wtxn: &mut WriteTxn<'_>, item: &TxItem, st: &mut TxState) -> Result<(), DatalogError> {
+    fn apply_item(
+        &self,
+        wtxn: &mut WriteTxn<'_>,
+        item: &TxItem,
+        st: &mut TxState,
+    ) -> Result<(), DatalogError> {
         if let Some(log) = st.logged.as_mut()
             && !matches!(item, TxItem::Call(..))
         {
@@ -374,7 +395,8 @@ impl Conn {
                         let aid = self.attr_id(attr_name)?;
                         let spec = &self.attrs[&aid];
                         if spec.unique == Some(Unique::Identity)
-                            && let Some(found) = self.lookup_ave_rw(wtxn, aid, val, &mut st.ave_buf)?
+                            && let Some(found) =
+                                self.lookup_ave_rw(wtxn, aid, val, &mut st.ave_buf)?
                         {
                             resolved_eid = Some(found);
                             break;
@@ -420,7 +442,8 @@ impl Conn {
                             if let TxVal::Val(val) = txv {
                                 let aid = self.attr_id(attr_name)?;
                                 if self.attrs[&aid].unique == Some(Unique::Identity)
-                                    && let Some(f) = self.lookup_ave_rw(wtxn, aid, val, &mut st.ave_buf)?
+                                    && let Some(f) =
+                                        self.lookup_ave_rw(wtxn, aid, val, &mut st.ave_buf)?
                                 {
                                     found_id = Some(f);
                                     break;
@@ -451,10 +474,11 @@ impl Conn {
                         }
                         TxVal::LookupRef(lattr, lval) => {
                             let laid = self.attr_id(lattr)?;
-                            let target = match self.lookup_ave_rw(wtxn, laid, lval, &mut st.ave_buf)? {
-                                Some(id) => id,
-                                None => self.alloc_eid(wtxn)?,
-                            };
+                            let target =
+                                match self.lookup_ave_rw(wtxn, laid, lval, &mut st.ave_buf)? {
+                                    Some(id) => id,
+                                    None => self.alloc_eid(wtxn)?,
+                                };
                             Value::Ref(target)
                         }
                     };
@@ -504,12 +528,22 @@ impl Conn {
             TxItem::PatchIdoc(eid, attr_name, ops) => {
                 self.reject_tuple_writes([attr_name.as_str()])?;
                 let aid = self.attr_id(attr_name)?;
-                if !self.attrs.get(&aid).is_some_and(|s| s.idoc && s.cardinality == Cardinality::One) {
-                    return Err(DatalogError::Type(format!("{attr_name} is not a cardinality-one idoc attribute")));
+                if !self
+                    .attrs
+                    .get(&aid)
+                    .is_some_and(|s| s.idoc && s.cardinality == Cardinality::One)
+                {
+                    return Err(DatalogError::Type(format!(
+                        "{attr_name} is not a cardinality-one idoc attribute"
+                    )));
                 }
                 let current = match self.get_attr_rw(wtxn, *eid, aid)? {
                     Some(Value::Doc(text)) => text,
-                    _ => return Err(DatalogError::Type(format!("entity {eid} has no {attr_name} document"))),
+                    _ => {
+                        return Err(DatalogError::Type(format!(
+                            "entity {eid} has no {attr_name} document"
+                        )));
+                    }
                 };
                 let patched = Value::Doc(apply_patch(&current, ops)?);
                 // Cardinality one: assert_datom retracts the old document and indexes the new one.
@@ -520,14 +554,20 @@ impl Conn {
                 self.reject_tuple_writes([attr_name.as_str()])?;
                 let aid = self.attr_id(attr_name)?;
                 if !self.attrs.get(&aid).is_some_and(|s| s.idoc) {
-                    return Err(DatalogError::Type(format!("{attr_name} is not an idoc attribute")));
+                    return Err(DatalogError::Type(format!(
+                        "{attr_name} is not an idoc attribute"
+                    )));
                 }
                 let Value::Doc(old_text) = old else {
-                    return Err(DatalogError::Type("patchIdoc old value must be a document".into()));
+                    return Err(DatalogError::Type(
+                        "patchIdoc old value must be a document".into(),
+                    ));
                 };
                 encode_eav_key(*eid, aid, old, &mut st.eav_buf);
                 if self.eav.get_rw(wtxn, &st.eav_buf)?.is_none() {
-                    return Err(DatalogError::Type(format!("entity {eid} has no matching {attr_name} document")));
+                    return Err(DatalogError::Type(format!(
+                        "entity {eid} has no matching {attr_name} document"
+                    )));
                 }
                 let patched = Value::Doc(apply_patch(old_text, ops)?);
                 // Retract the old document (and its index entries), then assert the patched one.
@@ -551,7 +591,9 @@ impl Conn {
                 let produced = f(&TxView { conn: self, wtxn }, args)?;
                 for it in &produced {
                     if matches!(it, TxItem::Call(..)) {
-                        return Err(DatalogError::Function(format!("transaction function {name} returned a call")));
+                        return Err(DatalogError::Function(format!(
+                            "transaction function {name} returned a call"
+                        )));
                     }
                     self.apply_item(wtxn, it, st)?;
                 }
@@ -561,7 +603,11 @@ impl Conn {
     }
 
     /// Re-derives every composite tuple attribute of the touched entities from its source attributes.
-    fn recompute_tuples(&self, wtxn: &mut WriteTxn<'_>, st: &mut TxState) -> Result<(), DatalogError> {
+    fn recompute_tuples(
+        &self,
+        wtxn: &mut WriteTxn<'_>,
+        st: &mut TxState,
+    ) -> Result<(), DatalogError> {
         if self.tuple_specs.is_empty() {
             return Ok(());
         }
@@ -599,7 +645,12 @@ impl Conn {
     }
 
     /// Reads the single current value of `(eid, aid)` inside a write transaction.
-    pub(crate) fn get_attr_rw(&self, wtxn: &WriteTxn<'_>, eid: EntityId, aid: AttrId) -> Result<Option<Value>, DatalogError> {
+    pub(crate) fn get_attr_rw(
+        &self,
+        wtxn: &WriteTxn<'_>,
+        eid: EntityId,
+        aid: AttrId,
+    ) -> Result<Option<Value>, DatalogError> {
         let mut pref = [0u8; 12];
         pref[..8].copy_from_slice(&eid.to_be_bytes());
         pref[8..12].copy_from_slice(&aid.to_be_bytes());
@@ -645,7 +696,9 @@ impl Conn {
         let aid = self.attr_id(attr_name)?;
         let spec = self.attrs[&aid].clone();
         if spec.idoc && !matches!(val, Value::Doc(_)) {
-            return Err(DatalogError::Type(format!("{attr_name} is an idoc attribute; use idoc_value")));
+            return Err(DatalogError::Type(format!(
+                "{attr_name} is an idoc attribute; use idoc_value"
+            )));
         }
 
         if spec.unique.is_some()

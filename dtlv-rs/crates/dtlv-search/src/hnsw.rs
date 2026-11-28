@@ -8,7 +8,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use dtlv_codec::EntityId;
 
-use crate::{compute_distance, Metric};
+use crate::{Metric, compute_distance};
 
 const M: usize = 16;
 const M_MAX0: usize = 2 * M;
@@ -154,7 +154,12 @@ impl Hnsw {
         let base = &self.vecs[node as usize];
         let mut scored: Vec<(Dist, u32)> = self.links[node as usize][lc]
             .iter()
-            .map(|&n| (Dist(compute_distance(self.metric, base, &self.vecs[n as usize])), n))
+            .map(|&n| {
+                (
+                    Dist(compute_distance(self.metric, base, &self.vecs[n as usize])),
+                    n,
+                )
+            })
             .collect();
         scored.sort();
         scored.truncate(m_max);
@@ -211,7 +216,11 @@ impl Hnsw {
             }
         }
         let mut out: Vec<(f32, u32)> = results.into_iter().map(|(d, n)| (d.0, n)).collect();
-        out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal).then(a.1.cmp(&b.1)));
+        out.sort_by(|a, b| {
+            a.0.partial_cmp(&b.0)
+                .unwrap_or(Ordering::Equal)
+                .then(a.1.cmp(&b.1))
+        });
         out
     }
 
@@ -372,7 +381,15 @@ mod tests {
 
     fn sample() -> Hnsw {
         let items: Vec<(EntityId, Vec<f32>)> = (1..=80u64)
-            .map(|e| (e, vec![(e as f32 * 0.37).sin() * 10.0, (e as f32 * 0.11).cos() * 10.0]))
+            .map(|e| {
+                (
+                    e,
+                    vec![
+                        (e as f32 * 0.37).sin() * 10.0,
+                        (e as f32 * 0.11).cos() * 10.0,
+                    ],
+                )
+            })
             .collect();
         let mut g = Hnsw::build(Metric::Euclidean, items);
         g.remove(7);
@@ -390,7 +407,10 @@ mod tests {
         }
         assert!(Hnsw::from_bytes(Metric::Cosine, &bytes).is_none());
         for len in 0..bytes.len() {
-            assert!(Hnsw::from_bytes(Metric::Euclidean, &bytes[..len]).is_none(), "len {len}");
+            assert!(
+                Hnsw::from_bytes(Metric::Euclidean, &bytes[..len]).is_none(),
+                "len {len}"
+            );
         }
         let mut long = bytes.clone();
         long.push(0);

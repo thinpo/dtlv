@@ -5,7 +5,10 @@ use tempfile::tempdir;
 const SIZE: usize = 64 * 1024 * 1024;
 
 fn point(e: u64) -> Vec<f32> {
-    vec![(e as f32 * 0.37).sin() * 10.0, (e as f32 * 0.11).cos() * 10.0]
+    vec![
+        (e as f32 * 0.37).sin() * 10.0,
+        (e as f32 * 0.11).cos() * 10.0,
+    ]
 }
 
 fn open_index(store: &KvStore) -> VectorIndex {
@@ -29,7 +32,10 @@ fn saved_graph_is_loaded_after_restart() {
         }
         w.commit().unwrap();
         let r = store.read_txn().unwrap();
-        before = queries.iter().map(|q| idx.search_vec(&r, q, 5).unwrap()).collect();
+        before = queries
+            .iter()
+            .map(|q| idx.search_vec(&r, q, 5).unwrap())
+            .collect();
         drop(r);
         assert_eq!(idx.stats().rebuilds, 1);
 
@@ -69,7 +75,8 @@ fn stale_saved_graph_replays_newer_writes() {
 
         let mut w = store.write_txn().unwrap();
         for e in 601..=605u64 {
-            idx.add_vec(&mut w, e, &[100.0 + e as f32, -50.0 - e as f32]).unwrap();
+            idx.add_vec(&mut w, e, &[100.0 + e as f32, -50.0 - e as f32])
+                .unwrap();
         }
         w.commit().unwrap();
     }
@@ -77,7 +84,9 @@ fn stale_saved_graph_replays_newer_writes() {
     let store = KvStore::open(dir.path(), SIZE, 8).unwrap();
     let idx = open_index(&store);
     let r = store.read_txn().unwrap();
-    let hits = idx.search_vec(&r, &[100.0 + 603.0, -50.0 - 603.0], 3).unwrap();
+    let hits = idx
+        .search_vec(&r, &[100.0 + 603.0, -50.0 - 603.0], 3)
+        .unwrap();
     assert_eq!(hits[0].0, 603);
     let stats = idx.stats();
     assert_eq!(stats.loaded, 1);

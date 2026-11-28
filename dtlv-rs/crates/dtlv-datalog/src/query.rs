@@ -3,14 +3,18 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use dtlv_codec::{decode_ave_entity, decode_value, encode_av_prefix, encode_ea_prefix, encode_eav_key, EntityId, Value};
+use dtlv_codec::{
+    EntityId, Value, decode_ave_entity, decode_value, encode_av_prefix, encode_ea_prefix,
+    encode_eav_key,
+};
 use dtlv_kv::ReadTxn;
 use dtlv_search::Query as FtsQuery;
 
 use crate::magic;
 use crate::parser::{
-    self, parse_query_inputs, parse_query_template, parse_rules, AggOp, Clause, CmpOp, ExprTerm, FindElem,
-    FindSpec, FnOut, FtsArg, InBinding, OrderKey, ParseError, ParsedQuery, QueryInput, RuleDef,
+    self, AggOp, Clause, CmpOp, ExprTerm, FindElem, FindSpec, FnOut, FtsArg, InBinding, OrderKey,
+    ParseError, ParsedQuery, QueryInput, RuleDef, parse_query_inputs, parse_query_template,
+    parse_rules,
 };
 use crate::{Conn, DatalogError, PullSelector, PullValue};
 
@@ -61,12 +65,20 @@ pub struct PreparedQuery<'conn> {
 }
 
 impl<'conn> PreparedQuery<'conn> {
-    pub fn execute(&self, rtxn: &ReadTxn<'_>, inputs: &[Value]) -> Result<QueryResult, DatalogError> {
+    pub fn execute(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        inputs: &[Value],
+    ) -> Result<QueryResult, DatalogError> {
         let typed: Vec<QueryInput> = inputs.iter().cloned().map(QueryInput::Scalar).collect();
         self.execute_inputs(rtxn, &typed)
     }
 
-    pub fn execute_inputs(&self, rtxn: &ReadTxn<'_>, inputs: &[QueryInput]) -> Result<QueryResult, DatalogError> {
+    pub fn execute_inputs(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        inputs: &[QueryInput],
+    ) -> Result<QueryResult, DatalogError> {
         let seed = seed_envs(&self.parsed.in_bindings, inputs)?;
         let (rule_tables, clauses) = if self.rule_map.is_empty() {
             (HashMap::new(), Cow::Borrowed(&self.parsed.clauses[..]))
@@ -108,12 +120,17 @@ impl<'conn> PreparedQuery<'conn> {
 }
 
 impl Conn {
-    pub fn prepare_query(&self, query_str: &str, rules_str: &str) -> Result<PreparedQuery<'_>, DatalogError> {
+    pub fn prepare_query(
+        &self,
+        query_str: &str,
+        rules_str: &str,
+    ) -> Result<PreparedQuery<'_>, DatalogError> {
         // Parse template with dummy placeholders for :in args and plan clause order statically
         // (avoids opening a nested LMDB ReadTxn if the caller already holds one).
         let mut parsed_tmp = parse_query_template(query_str)?;
         let bound: HashSet<String> = parsed_tmp.in_vars.iter().cloned().collect();
-        parsed_tmp.clauses = self.plan_clauses_static(&bound, std::mem::take(&mut parsed_tmp.clauses))?;
+        parsed_tmp.clauses =
+            self.plan_clauses_static(&bound, std::mem::take(&mut parsed_tmp.clauses))?;
         let rules = parse_rules(rules_str)?;
         let mut rule_map: HashMap<String, Vec<RuleDef>> = HashMap::new();
         for r in rules {
@@ -145,9 +162,14 @@ impl Conn {
         };
         for pat in &query.patterns {
             match pat {
-                Pattern::Datom(e, attr, v) => clauses.push(Clause::Datom(to_expr(e), attr.clone(), to_expr(v))),
+                Pattern::Datom(e, attr, v) => {
+                    clauses.push(Clause::Datom(to_expr(e), attr.clone(), to_expr(v)))
+                }
                 Pattern::Fulltext(q_str, e_var) => {
-                    clauses.push(Clause::Fulltext(FtsArg::Static(FtsQuery::Text(q_str.clone())), e_var.clone()));
+                    clauses.push(Clause::Fulltext(
+                        FtsArg::Static(FtsQuery::Text(q_str.clone())),
+                        e_var.clone(),
+                    ));
                 }
             }
         }
@@ -158,7 +180,11 @@ impl Conn {
                 Pred::Ge(a, b) => (CmpOp::Ge, a, b),
                 Pred::Gt(a, b) => (CmpOp::Gt, a, b),
             };
-            clauses.push(Clause::Pred(op, ExprTerm::Var(a.clone()), ExprTerm::Var(b.clone())));
+            clauses.push(Clause::Pred(
+                op,
+                ExprTerm::Var(a.clone()),
+                ExprTerm::Var(b.clone()),
+            ));
         }
         let planned = self.plan_clauses(rtxn, &HashSet::new(), clauses)?;
         let envs = self.eval_clauses(rtxn, &planned, vec![HashMap::new()], &HashMap::new())?;
@@ -217,7 +243,8 @@ impl Conn {
         for r in rules {
             rule_map.entry(r.name.clone()).or_default().push(r);
         }
-        let (eval_rules, clauses) = self.demand_rules(&rule_map, std::mem::take(&mut parsed.clauses));
+        let (eval_rules, clauses) =
+            self.demand_rules(&rule_map, std::mem::take(&mut parsed.clauses));
         parsed.clauses = clauses;
         let rule_tables = if eval_rules.is_empty() {
             HashMap::new()
@@ -293,7 +320,9 @@ impl Conn {
             QueryResult::Scalar(v) => v.into_iter().map(|v| vec![v]).collect(),
             QueryResult::Tuple(t) => t.into_iter().collect(),
             QueryResult::Maps(_) | QueryResult::PulledColl(_) => {
-                return Err(DatalogError::Function("nested queries must return plain values".into()))
+                return Err(DatalogError::Function(
+                    "nested queries must return plain values".into(),
+                ));
             }
         })
     }
@@ -304,10 +333,7 @@ impl Conn {
         parsed: &ParsedQuery,
         mut envs: Vec<HashMap<String, Value>>,
     ) -> Result<QueryResult, DatalogError> {
-        let has_agg = parsed
-            .find
-            .iter()
-            .any(|e| matches!(e, FindElem::Agg(_, _)));
+        let has_agg = parsed.find.iter().any(|e| matches!(e, FindElem::Agg(_, _)));
 
         if has_agg {
             // Set semantics: aggregate over the distinct bindings of the find and :with variables, so
@@ -383,8 +409,14 @@ impl Conn {
             }
             return Ok(match parsed.find_spec {
                 FindSpec::Rel => QueryResult::Rel(rows),
-                FindSpec::Scalar => QueryResult::Scalar(rows.into_iter().next().and_then(|r| r.into_iter().next())),
-                FindSpec::Coll => QueryResult::Coll(rows.into_iter().filter_map(|r| r.into_iter().next()).collect()),
+                FindSpec::Scalar => {
+                    QueryResult::Scalar(rows.into_iter().next().and_then(|r| r.into_iter().next()))
+                }
+                FindSpec::Coll => QueryResult::Coll(
+                    rows.into_iter()
+                        .filter_map(|r| r.into_iter().next())
+                        .collect(),
+                ),
                 FindSpec::Tuple => QueryResult::Tuple(rows.into_iter().next()),
             });
         }
@@ -495,8 +527,14 @@ impl Conn {
 
         Ok(match parsed.find_spec {
             FindSpec::Rel => QueryResult::Rel(rows),
-            FindSpec::Scalar => QueryResult::Scalar(rows.into_iter().next().and_then(|r| r.into_iter().next())),
-            FindSpec::Coll => QueryResult::Coll(rows.into_iter().filter_map(|r| r.into_iter().next()).collect()),
+            FindSpec::Scalar => {
+                QueryResult::Scalar(rows.into_iter().next().and_then(|r| r.into_iter().next()))
+            }
+            FindSpec::Coll => QueryResult::Coll(
+                rows.into_iter()
+                    .filter_map(|r| r.into_iter().next())
+                    .collect(),
+            ),
             FindSpec::Tuple => QueryResult::Tuple(rows.into_iter().next()),
         })
     }
@@ -529,8 +567,12 @@ impl Conn {
         fn mentions_rule(c: &Clause, rule_map: &HashMap<String, Vec<RuleDef>>) -> bool {
             match c {
                 Clause::RuleCall(n, _) => rule_map.contains_key(n),
-                Clause::Or(bs) | Clause::OrJoin(_, bs) => bs.iter().flatten().any(|c| mentions_rule(c, rule_map)),
-                Clause::Not(inner) | Clause::NotJoin(_, inner) => inner.iter().any(|c| mentions_rule(c, rule_map)),
+                Clause::Or(bs) | Clause::OrJoin(_, bs) => {
+                    bs.iter().flatten().any(|c| mentions_rule(c, rule_map))
+                }
+                Clause::Not(inner) | Clause::NotJoin(_, inner) => {
+                    inner.iter().any(|c| mentions_rule(c, rule_map))
+                }
                 _ => false,
             }
         }
@@ -585,7 +627,12 @@ impl Conn {
                                     }
                                 }
                             }
-                            if ok && seen.get_mut(name).unwrap().insert(encoded_values_key(&tuple)) {
+                            if ok
+                                && seen
+                                    .get_mut(name)
+                                    .unwrap()
+                                    .insert(encoded_values_key(&tuple))
+                            {
                                 produced.entry(name.to_owned()).or_default().push(tuple);
                             }
                         }
@@ -651,7 +698,9 @@ impl Conn {
                                 }
                             }
                             (Some(eid), None) => {
-                                if let std::collections::hash_map::Entry::Vacant(entry) = ea_memo.entry(eid) {
+                                if let std::collections::hash_map::Entry::Vacant(entry) =
+                                    ea_memo.entry(eid)
+                                {
                                     encode_ea_prefix(eid, aid, &mut buf);
                                     let mut vals = Vec::new();
                                     for item in self.eav.prefix_iter(rtxn, &buf)? {
@@ -725,7 +774,8 @@ impl Conn {
                                     // Hash join on the bound value: index the attribute by value once per clause,
                                     // then each binding probes the index instead of scanning the attribute.
                                     if attr_hash.is_none() {
-                                        let mut map: HashMap<Vec<u8>, Vec<EntityId>> = HashMap::new();
+                                        let mut map: HashMap<Vec<u8>, Vec<EntityId>> =
+                                            HashMap::new();
                                         for (eid, val) in attr_rows.as_deref().unwrap_or_default() {
                                             if let Some(key) = probe_key(val) {
                                                 map.entry(key).or_default().push(*eid);
@@ -734,7 +784,10 @@ impl Conn {
                                         attr_hash = Some(map);
                                     }
                                     let eids: Vec<EntityId> = match probe_key(bv) {
-                                        Some(key) => attr_hash.as_ref().and_then(|m| m.get(&key).cloned()).unwrap_or_default(),
+                                        Some(key) => attr_hash
+                                            .as_ref()
+                                            .and_then(|m| m.get(&key).cloned())
+                                            .unwrap_or_default(),
                                         None => Vec::new(),
                                     };
                                     for eid in eids {
@@ -744,7 +797,8 @@ impl Conn {
                                     }
                                 } else {
                                     for (eid, val) in attr_rows.as_deref().unwrap_or_default() {
-                                        if let Some(e2) = bind_datom(env, e_term, v_term, *eid, val) {
+                                        if let Some(e2) = bind_datom(env, e_term, v_term, *eid, val)
+                                        {
                                             next_envs.push(e2);
                                         }
                                     }
@@ -784,7 +838,9 @@ impl Conn {
                                 for a in args {
                                     match resolve_term(env, a) {
                                         Some(v) => inputs.push(QueryInput::Scalar(v.clone())),
-                                        None => return Err(DatalogError::UnboundVar(format!("{a:?}"))),
+                                        None => {
+                                            return Err(DatalogError::UnboundVar(format!("{a:?}")));
+                                        }
                                     }
                                 }
                                 let rows = self.run_nested(rtxn, query, inputs, rule_tables)?;
@@ -834,11 +890,12 @@ impl Conn {
                 }
                 Clause::Pred(op, lhs, rhs) => {
                     let precompiled_like = match (op, rhs) {
-                        (CmpOp::Like(esc) | CmpOp::NotLike(esc), ExprTerm::Val(Value::Str(pat))) => {
-                            Some(like_compile(pat, *esc).ok_or_else(|| {
-                                DatalogError::Function(format!("invalid like pattern: {pat}"))
-                            })?)
-                        }
+                        (
+                            CmpOp::Like(esc) | CmpOp::NotLike(esc),
+                            ExprTerm::Val(Value::Str(pat)),
+                        ) => Some(like_compile(pat, *esc).ok_or_else(|| {
+                            DatalogError::Function(format!("invalid like pattern: {pat}"))
+                        })?),
                         _ => None,
                     };
                     let mut like_bufs = LikeBufs::default();
@@ -862,24 +919,38 @@ impl Conn {
                                 let pass = match op {
                                     CmpOp::Eq => a == b,
                                     CmpOp::Ne => a != b,
-                                    CmpOp::Le => cmp_vals(a, b).is_some_and(|o| o != std::cmp::Ordering::Greater),
-                                    CmpOp::Lt => cmp_vals(a, b).is_some_and(|o| o == std::cmp::Ordering::Less),
-                                    CmpOp::Ge => cmp_vals(a, b).is_some_and(|o| o != std::cmp::Ordering::Less),
-                                    CmpOp::Gt => cmp_vals(a, b).is_some_and(|o| o == std::cmp::Ordering::Greater),
-                                    CmpOp::Like(esc) | CmpOp::NotLike(esc) => match (a.as_str(), b.as_str()) {
-                                        (Some(text), Some(pat)) => {
-                                            let hit = if let Some(ref toks) = precompiled_like {
-                                                like_bufs.run(text, toks)
-                                            } else {
-                                                let toks = like_compile(pat, *esc).ok_or_else(|| {
-                                                    DatalogError::Function(format!("invalid like pattern: {pat}"))
-                                                })?;
-                                                like_bufs.run(text, &toks)
-                                            };
-                                            if matches!(op, CmpOp::NotLike(_)) { !hit } else { hit }
+                                    CmpOp::Le => cmp_vals(a, b)
+                                        .is_some_and(|o| o != std::cmp::Ordering::Greater),
+                                    CmpOp::Lt => cmp_vals(a, b)
+                                        .is_some_and(|o| o == std::cmp::Ordering::Less),
+                                    CmpOp::Ge => cmp_vals(a, b)
+                                        .is_some_and(|o| o != std::cmp::Ordering::Less),
+                                    CmpOp::Gt => cmp_vals(a, b)
+                                        .is_some_and(|o| o == std::cmp::Ordering::Greater),
+                                    CmpOp::Like(esc) | CmpOp::NotLike(esc) => {
+                                        match (a.as_str(), b.as_str()) {
+                                            (Some(text), Some(pat)) => {
+                                                let hit = if let Some(ref toks) = precompiled_like {
+                                                    like_bufs.run(text, toks)
+                                                } else {
+                                                    let toks = like_compile(pat, *esc).ok_or_else(
+                                                        || {
+                                                            DatalogError::Function(format!(
+                                                                "invalid like pattern: {pat}"
+                                                            ))
+                                                        },
+                                                    )?;
+                                                    like_bufs.run(text, &toks)
+                                                };
+                                                if matches!(op, CmpOp::NotLike(_)) {
+                                                    !hit
+                                                } else {
+                                                    hit
+                                                }
+                                            }
+                                            _ => false,
                                         }
-                                        _ => false,
-                                    },
+                                    }
                                 };
                                 if pass {
                                     next_envs.push(env);
@@ -930,20 +1001,24 @@ impl Conn {
                             }
                             (FnOut::Tuple(_), None) => {}
                             (FnOut::Tuple(_), Some(_)) => {
-                                return Err(DatalogError::Function(format!("{name} must return a tuple")));
+                                return Err(DatalogError::Function(format!(
+                                    "{name} must return a tuple"
+                                )));
                             }
                         }
                     }
                 }
                 Clause::Or(branches) => {
                     for branch in branches {
-                        let branch_envs = self.eval_clauses(rtxn, branch, envs.clone(), rule_tables)?;
+                        let branch_envs =
+                            self.eval_clauses(rtxn, branch, envs.clone(), rule_tables)?;
                         next_envs.extend(branch_envs);
                     }
                 }
                 Clause::OrJoin(join, branches) => {
                     // Only the outer variables and the join variables survive a branch; the rest are branch-local.
-                    let outer: HashSet<String> = envs.iter().flat_map(|e| e.keys().cloned()).collect();
+                    let outer: HashSet<String> =
+                        envs.iter().flat_map(|e| e.keys().cloned()).collect();
                     for branch in branches {
                         for mut be in self.eval_clauses(rtxn, branch, envs.clone(), rule_tables)? {
                             be.retain(|k, _| outer.contains(k) || join.contains(k));
@@ -953,16 +1028,23 @@ impl Conn {
                 }
                 Clause::NotJoin(join, inner) => {
                     for env in envs {
-                        let scoped: HashMap<String, Value> =
-                            env.iter().filter(|(k, _)| join.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
-                        if self.eval_clauses(rtxn, inner, vec![scoped], rule_tables)?.is_empty() {
+                        let scoped: HashMap<String, Value> = env
+                            .iter()
+                            .filter(|(k, _)| join.contains(k))
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect();
+                        if self
+                            .eval_clauses(rtxn, inner, vec![scoped], rule_tables)?
+                            .is_empty()
+                        {
                             next_envs.push(env);
                         }
                     }
                 }
                 Clause::Not(inner) => {
                     for env in envs {
-                        let matches = self.eval_clauses(rtxn, inner, vec![env.clone()], rule_tables)?;
+                        let matches =
+                            self.eval_clauses(rtxn, inner, vec![env.clone()], rule_tables)?;
                         if matches.is_empty() {
                             next_envs.push(env);
                         }
@@ -1019,7 +1101,9 @@ impl Conn {
             Value::I64(e) if *e >= 0 => Ok(Some(*e as EntityId)),
             Value::Tuple(lr) if lr.len() == 2 => match &lr[0] {
                 Value::Keyword(a) => self.lookup_entity_by_av(rtxn, a, &lr[1]),
-                _ => Err(DatalogError::Function("lookup ref must start with an attribute keyword".into())),
+                _ => Err(DatalogError::Function(
+                    "lookup ref must start with an attribute keyword".into(),
+                )),
             },
             _ => Err(DatalogError::Function(format!("not an entity: {v:?}"))),
         }
@@ -1028,12 +1112,19 @@ impl Conn {
     fn attr_arg(v: &Value) -> Result<&str, DatalogError> {
         match v {
             Value::Keyword(a) => Ok(a.as_str()),
-            _ => Err(DatalogError::Function(format!("expected an attribute keyword, got {v:?}"))),
+            _ => Err(DatalogError::Function(format!(
+                "expected an attribute keyword, got {v:?}"
+            ))),
         }
     }
 
     /// Evaluates a built-in query function. `None` means nil (the binding or filter fails).
-    fn call_fn(&self, rtxn: &ReadTxn<'_>, name: &str, args: &[Value]) -> Result<Option<Value>, DatalogError> {
+    fn call_fn(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        name: &str,
+        args: &[Value],
+    ) -> Result<Option<Value>, DatalogError> {
         Ok(match name {
             "get-else" => {
                 check_arity(name, args, 3)?;
@@ -1045,7 +1136,9 @@ impl Conn {
             }
             "get-some" => {
                 if args.len() < 2 {
-                    return Err(DatalogError::Function("get-some takes an entity and attributes".into()));
+                    return Err(DatalogError::Function(
+                        "get-some takes an entity and attributes".into(),
+                    ));
                 }
                 let mut found = None;
                 if let Some(e) = self.entity_arg(rtxn, &args[0])? {
@@ -1063,7 +1156,9 @@ impl Conn {
             // represented by the keyword `:nil`, since a `Value` cannot be nil.
             "get-some-else" => {
                 if args.len() < 3 {
-                    return Err(DatalogError::Function("get-some-else takes an entity, a default, and attributes".into()));
+                    return Err(DatalogError::Function(
+                        "get-some-else takes an entity, a default, and attributes".into(),
+                    ));
                 }
                 let mut found = None;
                 if let Some(e) = self.entity_arg(rtxn, &args[0])? {
@@ -1075,7 +1170,9 @@ impl Conn {
                         }
                     }
                 }
-                Some(found.unwrap_or_else(|| Value::Tuple(vec![Value::Keyword(":nil".into()), args[1].clone()])))
+                Some(found.unwrap_or_else(|| {
+                    Value::Tuple(vec![Value::Keyword(":nil".into()), args[1].clone()])
+                }))
             }
             "missing?" => {
                 check_arity(name, args, 2)?;
@@ -1101,7 +1198,11 @@ impl Conn {
                 check_arity(name, args, 2)?;
                 let coll = match &args[1] {
                     Value::Tuple(c) => c,
-                    _ => return Err(DatalogError::Function(format!("{name} expects a collection"))),
+                    _ => {
+                        return Err(DatalogError::Function(format!(
+                            "{name} expects a collection"
+                        )));
+                    }
                 };
                 let hit = coll.contains(&args[0]);
                 Some(Value::Bool(if name == "in" { hit } else { !hit }))
@@ -1205,7 +1306,11 @@ pub(crate) fn seed_envs(
     bindings: &[InBinding],
     inputs: &[QueryInput],
 ) -> Result<Vec<HashMap<String, Value>>, DatalogError> {
-    let mismatch = || DatalogError::Parse(ParseError::InvalidQuery(":in input does not match its binding shape".into()));
+    let mismatch = || {
+        DatalogError::Parse(ParseError::InvalidQuery(
+            ":in input does not match its binding shape".into(),
+        ))
+    };
     if bindings.len() != inputs.len() {
         return Err(DatalogError::Parse(ParseError::InvalidQuery(format!(
             "expected {} :in arguments, got {}",
@@ -1275,7 +1380,16 @@ fn num_op(op: &str, a: &Value, b: &Value) -> Result<Value, DatalogError> {
                 "/" => Ok(Value::F64(x as f64 / y as f64)),
                 "quot" => checked_num(x.checked_div(y), op),
                 "rem" => checked_num(x.checked_rem(y), op),
-                "mod" => checked_num(x.checked_rem(y).map(|r| if r != 0 && (r < 0) != (y < 0) { r + y } else { r }), op),
+                "mod" => checked_num(
+                    x.checked_rem(y).map(|r| {
+                        if r != 0 && (r < 0) != (y < 0) {
+                            r + y
+                        } else {
+                            r
+                        }
+                    }),
+                    op,
+                ),
                 _ => Err(bad()),
             }
         }
@@ -1300,7 +1414,10 @@ fn num_op(op: &str, a: &Value, b: &Value) -> Result<Value, DatalogError> {
 
 fn check_arity(name: &str, args: &[Value], n: usize) -> Result<(), DatalogError> {
     if args.len() != n {
-        return Err(DatalogError::Function(format!("{name} takes {n} arguments, got {}", args.len())));
+        return Err(DatalogError::Function(format!(
+            "{name} takes {n} arguments, got {}",
+            args.len()
+        )));
     }
     Ok(())
 }
@@ -1446,10 +1563,7 @@ fn aggregate_envs(
                     g_idx += 1;
                 }
                 FindElem::Agg(op, var) => {
-                    let vals: Vec<&Value> = group_envs
-                        .iter()
-                        .filter_map(|e| e.get(var))
-                        .collect();
+                    let vals: Vec<&Value> = group_envs.iter().filter_map(|e| e.get(var)).collect();
                     let agg_val = match op {
                         AggOp::Count => Value::I64(vals.len() as i64),
                         AggOp::Sum => {
@@ -1465,7 +1579,9 @@ fn aggregate_envs(
                                 let mut s = 0.0_f64;
                                 for v in &vals {
                                     let x = value_as_f64(v).ok_or_else(|| {
-                                        DatalogError::Function(format!("sum expects numbers, got {v:?}"))
+                                        DatalogError::Function(format!(
+                                            "sum expects numbers, got {v:?}"
+                                        ))
                                     })?;
                                     s += x;
                                 }
@@ -1476,7 +1592,9 @@ fn aggregate_envs(
                             let mut s = 0.0_f64;
                             for v in &vals {
                                 let x = value_as_f64(v).ok_or_else(|| {
-                                    DatalogError::Function(format!("avg expects numbers, got {v:?}"))
+                                    DatalogError::Function(format!(
+                                        "avg expects numbers, got {v:?}"
+                                    ))
                                 })?;
                                 s += x;
                             }
@@ -1487,7 +1605,9 @@ fn aggregate_envs(
                             let mut best: Option<&Value> = None;
                             for &v in &vals {
                                 if matches!(v, Value::F64(f) if f.is_nan()) {
-                                    return Err(DatalogError::Function("cannot aggregate NaN in min/max".into()));
+                                    return Err(DatalogError::Function(
+                                        "cannot aggregate NaN in min/max".into(),
+                                    ));
                                 }
                                 match best {
                                     None => best = Some(v),

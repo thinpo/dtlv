@@ -31,7 +31,12 @@ fn docs(conn: &Conn, texts: &[&str]) {
 
 fn hits(conn: &Conn, q: &FtsQuery) -> Vec<u64> {
     let rtxn = conn.read_txn().unwrap();
-    let mut eids: Vec<u64> = conn.fulltext_query(&rtxn, q, 100).unwrap().into_iter().map(|(e, _)| e).collect();
+    let mut eids: Vec<u64> = conn
+        .fulltext_query(&rtxn, q, 100)
+        .unwrap()
+        .into_iter()
+        .map(|(e, _)| e)
+        .collect();
     eids.sort();
     eids
 }
@@ -61,7 +66,11 @@ fn term_query_matches_custom_analyzer_terms() {
 #[test]
 fn phrase_uses_custom_analyzer_positions() {
     let mut conn = open(Some(custom()));
-    conn.set_fulltext_config(FulltextConfig { index_positions: true, ..FulltextConfig::default() }).unwrap();
+    conn.set_fulltext_config(FulltextConfig {
+        index_positions: true,
+        ..FulltextConfig::default()
+    })
+    .unwrap();
     docs(&conn, &["Foo-Bar baz"]);
     assert_eq!(hits(&conn, &FtsQuery::Phrase("Foo-Bar".into())), vec![1]);
 }

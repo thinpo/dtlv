@@ -2,12 +2,12 @@ pub mod fulltext;
 pub mod hnsw;
 pub mod stem;
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use hnsw::Hnsw;
 
-pub use fulltext::{analyze, tokenize, Analyzer, FtsConfig, FullTextIndex, Query};
+pub use fulltext::{Analyzer, FtsConfig, FullTextIndex, Query, analyze, tokenize};
 
 use dtlv_codec::EntityId;
 use dtlv_kv::{KvError, KvStore, RawDb, ReadTxn, WriteTxn};
@@ -60,7 +60,12 @@ pub struct VectorIndex {
 }
 
 impl VectorIndex {
-    pub fn open(store: &KvStore, wtxn: &mut WriteTxn<'_>, name: &str, metric: Metric) -> Result<Self, KvError> {
+    pub fn open(
+        store: &KvStore,
+        wtxn: &mut WriteTxn<'_>,
+        name: &str,
+        metric: Metric,
+    ) -> Result<Self, KvError> {
         let vectors = store.open_db(wtxn, name)?;
         let meta = store.open_db(wtxn, &format!("{name}__meta"))?;
         let log = store.open_db(wtxn, &format!("{name}__log"))?;
@@ -94,12 +99,18 @@ impl VectorIndex {
         self.meta.put(wtxn, VERSION_KEY, &next.to_be_bytes())?;
         self.log.put(wtxn, &next.to_be_bytes(), op)?;
         if next > LOG_RETENTION {
-            self.log.delete(wtxn, &(next - LOG_RETENTION).to_be_bytes())?;
+            self.log
+                .delete(wtxn, &(next - LOG_RETENTION).to_be_bytes())?;
         }
         Ok(())
     }
 
-    pub fn add_vec(&self, wtxn: &mut WriteTxn<'_>, eid: EntityId, vec: &[f32]) -> Result<(), KvError> {
+    pub fn add_vec(
+        &self,
+        wtxn: &mut WriteTxn<'_>,
+        eid: EntityId,
+        vec: &[f32],
+    ) -> Result<(), KvError> {
         let mut bytes = Vec::with_capacity(vec.len() * 4);
         for &f in vec {
             bytes.extend_from_slice(&f.to_le_bytes());
@@ -224,7 +235,12 @@ impl VectorIndex {
     }
 
     /// Exact top-k by scanning every vector, with bounded O(k) memory.
-    fn search_exact(&self, rtxn: &ReadTxn<'_>, query: &[f32], k: usize) -> Result<Vec<(EntityId, f32)>, KvError> {
+    fn search_exact(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        query: &[f32],
+        k: usize,
+    ) -> Result<Vec<(EntityId, f32)>, KvError> {
         #[derive(Clone, Copy)]
         struct Hit(f32, EntityId);
         impl PartialEq for Hit {
@@ -248,7 +264,8 @@ impl VectorIndex {
             }
         }
 
-        let mut heap: std::collections::BinaryHeap<Hit> = std::collections::BinaryHeap::with_capacity(k + 1);
+        let mut heap: std::collections::BinaryHeap<Hit> =
+            std::collections::BinaryHeap::with_capacity(k + 1);
         let mut candidate = Vec::with_capacity(query.len());
         for item in self.vectors.iter(rtxn)? {
             let (key, val) = item?;
@@ -281,7 +298,12 @@ fn apply_op(graph: &mut Hnsw, op: &[u8]) {
     match op.first() {
         Some(&OP_UPSERT) if op.len() >= 9 => {
             let eid = u64::from_be_bytes(op[1..9].try_into().unwrap());
-            let vec: Vec<f32> = op[9..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+            let vec: Vec<f32> = op[9..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c))
+                .collect();
             graph.upsert(eid, vec);
         }
         Some(&OP_REMOVE) if op.len() == 9 => {
@@ -330,7 +352,8 @@ mod tests {
         let mut wtxn = store.write_txn().unwrap();
         let fts = FullTextIndex::open(&store, &mut wtxn).unwrap();
         fts.index_doc(&mut wtxn, 1, "Apple Inc.").unwrap();
-        fts.index_doc(&mut wtxn, 2, "Microsoft Corporation").unwrap();
+        fts.index_doc(&mut wtxn, 2, "Microsoft Corporation")
+            .unwrap();
         // Update entity 1 to a different name; "apple" should no longer match entity 1
         fts.index_doc(&mut wtxn, 1, "Alphabet Inc.").unwrap();
         wtxn.commit().unwrap();

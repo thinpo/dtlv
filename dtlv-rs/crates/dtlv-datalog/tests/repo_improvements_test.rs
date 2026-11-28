@@ -1,8 +1,8 @@
-use dtlv_codec::{crc32, Value};
+use dtlv_codec::{Value, crc32};
 use dtlv_datalog::parser::parse_edn;
 use dtlv_datalog::{
-    idoc_value, like_match, Access, AttrSpec, Conn, DatalogError, Durability, FulltextConfig, QueryInput,
-    QueryResult, TxItem,
+    Access, AttrSpec, Conn, DatalogError, Durability, FulltextConfig, QueryInput, QueryResult,
+    TxItem, idoc_value, like_match,
 };
 use dtlv_kv::KvStore;
 use tempfile::tempdir;
@@ -56,16 +56,30 @@ fn update_schema_persists_flags_across_reopen_and_cleans_idoc_on_delete() {
     // Reopen with empty schema: persisted AttrSpecs must survive.
     let conn2 = Conn::open(&db, vec![]).unwrap();
     let rtxn = conn2.read_txn().unwrap();
-    assert_eq!(conn2.lookup_entity_by_av(&rtxn, ":item/colour", &s("blue")).unwrap(), Some(1));
-    assert_eq!(conn2.get_attr_many(&rtxn, 1, ":item/tags").unwrap().len(), 2);
+    assert_eq!(
+        conn2
+            .lookup_entity_by_av(&rtxn, ":item/colour", &s("blue"))
+            .unwrap(),
+        Some(1)
+    );
+    assert_eq!(
+        conn2.get_attr_many(&rtxn, 1, ":item/tags").unwrap().len(),
+        2
+    );
     assert!(conn2.attr_id(":item/doc").is_err());
 
     // Unique identity still enforces uniqueness after reopen without repeating schema.
     drop(rtxn);
     let err = conn2
-        .transact(&[TxItem::Assert(Some(99), vec![(":item/id".into(), Value::I64(1))])])
+        .transact(&[TxItem::Assert(
+            Some(99),
+            vec![(":item/id".into(), Value::I64(1))],
+        )])
         .unwrap_err();
-    assert!(matches!(err, DatalogError::UniqueViolation { .. }), "got {err:?}");
+    assert!(
+        matches!(err, DatalogError::UniqueViolation { .. }),
+        "got {err:?}"
+    );
 }
 
 #[test]
@@ -119,7 +133,9 @@ fn retract_entity_recomputes_incoming_ref_tuples_and_handles_component_cycles() 
     let conn = Conn::open_mem(vec![
         AttrSpec::new(":node/name"),
         AttrSpec::new(":node/target").indexed(),
-        AttrSpec::new(":node/pair").tuple_of(&[":node/name", ":node/target"]).indexed(),
+        AttrSpec::new(":node/pair")
+            .tuple_of(&[":node/name", ":node/target"])
+            .indexed(),
         AttrSpec::new(":node/child").component(),
     ])
     .unwrap();
@@ -139,7 +155,11 @@ fn retract_entity_recomputes_incoming_ref_tuples_and_handles_component_cycles() 
     .unwrap();
     {
         let rtxn = conn.read_txn().unwrap();
-        assert!(conn.get_attr(&rtxn, parent, ":node/pair").unwrap().is_some());
+        assert!(
+            conn.get_attr(&rtxn, parent, ":node/pair")
+                .unwrap()
+                .is_some()
+        );
     }
 
     // Retracting child drops parent's :node/target and must also clear parent's derived :node/pair tuple.
@@ -157,8 +177,14 @@ fn retract_entity_recomputes_incoming_ref_tuples_and_handles_component_cycles() 
         ])
         .unwrap();
     conn.transact(&[
-        TxItem::Assert(Some(cyc[0]), vec![(":node/child".into(), Value::Ref(cyc[1]))]),
-        TxItem::Assert(Some(cyc[1]), vec![(":node/child".into(), Value::Ref(cyc[0]))]),
+        TxItem::Assert(
+            Some(cyc[0]),
+            vec![(":node/child".into(), Value::Ref(cyc[1]))],
+        ),
+        TxItem::Assert(
+            Some(cyc[1]),
+            vec![(":node/child".into(), Value::Ref(cyc[0]))],
+        ),
     ])
     .unwrap();
     conn.transact(&[TxItem::RetractEntity(cyc[0])]).unwrap();
@@ -184,8 +210,10 @@ fn magic_sets_rule_arity_mismatch_does_not_panic() {
 #[test]
 fn parser_rejects_malformed_queries_and_handles_escapes_and_comments() {
     // Escapes and inline comments
-    let edn = parse_edn(r#"["line1\nline2\t\"ok\"" foo;comment
-        bar]"#)
+    let edn = parse_edn(
+        r#"["line1\nline2\t\"ok\"" foo;comment
+        bar]"#,
+    )
     .unwrap();
     let debug = format!("{edn:?}");
     assert!(debug.contains("line1\\nline2\\t\\\"ok\\\""));
@@ -201,17 +229,29 @@ fn parser_rejects_malformed_queries_and_handles_escapes_and_comments() {
 
     // Mixed pull + var in :find is rejected rather than silently dropping pull.
     assert!(matches!(
-        conn.q_str(&rtxn, "[:find ?n (pull ?e [:p/name]) :where [?e :p/name ?n]]", &[]),
+        conn.q_str(
+            &rtxn,
+            "[:find ?n (pull ?e [:p/name]) :where [?e :p/name ?n]]",
+            &[]
+        ),
         Err(DatalogError::Parse(_))
     ));
     // Mismatched :keys length is rejected.
     assert!(matches!(
-        conn.q_str(&rtxn, "{:find [?n] :keys [a b] :where [[?e :p/name ?n]]}", &[]),
+        conn.q_str(
+            &rtxn,
+            "{:find [?n] :keys [a b] :where [[?e :p/name ?n]]}",
+            &[]
+        ),
         Err(DatalogError::Parse(_))
     ));
     // Negative :limit or unknown query map key is rejected.
     assert!(matches!(
-        conn.q_str(&rtxn, "{:find [?n] :limit -1 :where [[?e :p/name ?n]]}", &[]),
+        conn.q_str(
+            &rtxn,
+            "{:find [?n] :limit -1 :where [[?e :p/name ?n]]}",
+            &[]
+        ),
         Err(DatalogError::Parse(_))
     ));
     assert!(matches!(
@@ -296,7 +336,10 @@ fn prepared_query_plans_clauses_and_custom_store_wal_works() {
     )
     .unwrap();
     lmdb_conn
-        .transact(&[TxItem::Assert(None, vec![(":p/kind".into(), s("k")), (":p/name".into(), s("n"))])])
+        .transact(&[TxItem::Assert(
+            None,
+            vec![(":p/kind".into(), s("k")), (":p/name".into(), s("n"))],
+        )])
         .unwrap();
     let lrtxn = lmdb_conn.read_txn().unwrap();
     let lpq = lmdb_conn
@@ -305,7 +348,10 @@ fn prepared_query_plans_clauses_and_custom_store_wal_works() {
             "[]",
         )
         .unwrap();
-    assert_eq!(lpq.execute(&lrtxn, &[s("k")]).unwrap(), QueryResult::Scalar(Some(s("n"))));
+    assert_eq!(
+        lpq.execute(&lrtxn, &[s("k")]).unwrap(),
+        QueryResult::Scalar(Some(s("n")))
+    );
     drop(lrtxn);
 
     let pq = conn
@@ -316,7 +362,8 @@ fn prepared_query_plans_clauses_and_custom_store_wal_works() {
         .unwrap();
     let rtxn = conn.read_txn().unwrap();
     assert_eq!(
-        pq.execute_inputs(&rtxn, &[QueryInput::Scalar(s("rare"))]).unwrap(),
+        pq.execute_inputs(&rtxn, &[QueryInput::Scalar(s("rare"))])
+            .unwrap(),
         QueryResult::Coll(vec![s("name-42")])
     );
     assert_eq!(conn.cardinality(&rtxn, ":p/kind").unwrap(), 2);
@@ -398,12 +445,18 @@ fn like_fts_phrase_crc32_and_kv_prefix_helpers() {
         db.put(&mut w, b"a2", b"2").unwrap();
         db.put(&mut w, b"a3", b"3").unwrap();
         db.put(&mut w, b"b1", b"4").unwrap();
-        assert_eq!(db.first_by_prefix_rw(&w, b"a").unwrap(), Some((b"a1".to_vec(), b"1".to_vec())));
+        assert_eq!(
+            db.first_by_prefix_rw(&w, b"a").unwrap(),
+            Some((b"a1".to_vec(), b"1".to_vec()))
+        );
         w.commit().unwrap();
 
         let r = store.read_txn().unwrap();
         assert!(!db.is_empty(&r).unwrap());
-        assert_eq!(db.first_by_prefix(&r, b"a").unwrap(), Some((b"a1".to_vec(), b"1".to_vec())));
+        assert_eq!(
+            db.first_by_prefix(&r, b"a").unwrap(),
+            Some((b"a1".to_vec(), b"1".to_vec()))
+        );
         assert_eq!(db.prefix_count_capped(&r, b"a", 2).unwrap(), 2);
         assert_eq!(db.prefix_count_capped(&r, b"a", 10).unwrap(), 3);
     }

@@ -70,8 +70,16 @@ fn get_else_falls_back_and_get_some_picks_first_present_attr() {
         .unwrap(),
     );
     assert_eq!(r.len(), 2);
-    assert!(r.contains(&vec![s("Ann"), Value::Keyword(":person/nick".into()), s("A")]));
-    assert!(r.contains(&vec![s("Bob"), Value::Keyword(":person/age".into()), Value::I64(7)]));
+    assert!(r.contains(&vec![
+        s("Ann"),
+        Value::Keyword(":person/nick".into()),
+        s("A")
+    ]));
+    assert!(r.contains(&vec![
+        s("Bob"),
+        Value::Keyword(":person/age".into()),
+        Value::I64(7)
+    ]));
 }
 
 #[test]
@@ -98,7 +106,15 @@ fn missing_filter_ground_tuple_and_untuple() {
         )
         .unwrap(),
     );
-    assert_eq!(r, vec![vec![Value::I64(5), Value::Tuple(vec![Value::I64(5), s("k")]), Value::I64(5), s("k")]]);
+    assert_eq!(
+        r,
+        vec![vec![
+            Value::I64(5),
+            Value::Tuple(vec![Value::I64(5), s("k")]),
+            Value::I64(5),
+            s("k")
+        ]]
+    );
 }
 
 #[test]
@@ -115,18 +131,35 @@ fn arithmetic_bindings_and_integer_semantics() {
         )
         .unwrap(),
     );
-    assert_eq!(r, vec![vec![Value::I64(30), Value::I64(31), Value::I64(15), Value::I64(2), Value::I64(-3), Value::F64(7.5)]]);
+    assert_eq!(
+        r,
+        vec![vec![
+            Value::I64(30),
+            Value::I64(31),
+            Value::I64(15),
+            Value::I64(2),
+            Value::I64(-3),
+            Value::F64(7.5)
+        ]]
+    );
 
     let r = rows(
-        conn.q_str(&rtxn, r#"[:find ?d :where [(/ 7 2) ?d]]"#, &[]).unwrap(),
+        conn.q_str(&rtxn, r#"[:find ?d :where [(/ 7 2) ?d]]"#, &[])
+            .unwrap(),
     );
     assert_eq!(r, vec![vec![Value::F64(3.5)]]);
 
-    let err = conn.q_str(&rtxn, r#"[:find ?d :where [(/ 1 0) ?d]]"#, &[]).unwrap_err();
+    let err = conn
+        .q_str(&rtxn, r#"[:find ?d :where [(/ 1 0) ?d]]"#, &[])
+        .unwrap_err();
     assert!(matches!(err, DatalogError::Function(_)), "got {err:?}");
 
     let err = conn
-        .q_str(&rtxn, &format!("[:find ?d :where [(+ {} 1) ?d]]", i64::MAX), &[])
+        .q_str(
+            &rtxn,
+            &format!("[:find ?d :where [(+ {} 1) ?d]]", i64::MAX),
+            &[],
+        )
         .unwrap_err();
     assert!(matches!(err, DatalogError::Function(_)), "got {err:?}");
 }
@@ -232,7 +265,10 @@ fn prepared_query_accepts_typed_inputs_and_database_source() {
         )
         .unwrap();
     let r = p
-        .execute_inputs(&rtxn, &[QueryInput::Coll(vec![Value::I64(2), Value::I64(9)])])
+        .execute_inputs(
+            &rtxn,
+            &[QueryInput::Coll(vec![Value::I64(2), Value::I64(9)])],
+        )
         .unwrap();
     assert_eq!(r, QueryResult::Coll(vec![s("Bob")]));
 }
@@ -242,7 +278,11 @@ fn unknown_function_is_an_evaluation_error() {
     let conn = conn();
     let rtxn = conn.read_txn().unwrap();
     let err = conn
-        .q_str(&rtxn, r#"[:find ?n :where [?e :person/name ?n] [(frobnicate ?n) ?x]]"#, &[])
+        .q_str(
+            &rtxn,
+            r#"[:find ?n :where [?e :person/name ?n] [(frobnicate ?n) ?x]]"#,
+            &[],
+        )
         .unwrap_err();
     assert!(matches!(err, DatalogError::Function(_)), "got {err:?}");
 }
@@ -256,13 +296,24 @@ fn registered_query_functions_run_inside_clauses() {
     });
     let rtxn = conn.read_txn().unwrap();
     let r = rows(
-        conn.q_str(&rtxn, r#"[:find ?e ?d :where [?e :person/age ?a] [(double ?a) ?d]]"#, &[]).unwrap(),
+        conn.q_str(
+            &rtxn,
+            r#"[:find ?e ?d :where [?e :person/age ?a] [(double ?a) ?d]]"#,
+            &[],
+        )
+        .unwrap(),
     );
     let mut r = r;
     r.sort_by_key(|row| format!("{row:?}"));
     assert_eq!(r.len(), 2);
-    assert!(r.iter().any(|row| row[1] == Value::I64(60)), "30 doubled is 60: {r:?}");
-    assert!(r.iter().any(|row| row[1] == Value::I64(14)), "7 doubled is 14: {r:?}");
+    assert!(
+        r.iter().any(|row| row[1] == Value::I64(60)),
+        "30 doubled is 60: {r:?}"
+    );
+    assert!(
+        r.iter().any(|row| row[1] == Value::I64(14)),
+        "7 doubled is 14: {r:?}"
+    );
 }
 
 #[test]
@@ -296,7 +347,14 @@ fn or_join_keeps_only_outer_and_join_vars() {
         .unwrap(),
     );
     r.sort_by_key(|row| format!("{row:?}"));
-    assert_eq!(r, vec![vec![s("Ann"), s("A")], vec![s("Ann"), s("x")], vec![s("Bob"), s("x")]]);
+    assert_eq!(
+        r,
+        vec![
+            vec![s("Ann"), s("A")],
+            vec![s("Ann"), s("x")],
+            vec![s("Bob"), s("x")]
+        ]
+    );
 }
 
 #[test]
@@ -314,7 +372,10 @@ fn get_some_else_returns_default_when_no_attribute_present() {
     );
     r.sort_by_key(|row| format!("{row:?}"));
     // Ann has a nick, so the nick wins; Bob has no nick, so the age is used.
-    assert_eq!(r, vec![vec![s("Ann"), s("A")], vec![s("Bob"), Value::I64(7)]]);
+    assert_eq!(
+        r,
+        vec![vec![s("Ann"), s("A")], vec![s("Bob"), Value::I64(7)]]
+    );
 
     let r = rows(
         conn.q_str(

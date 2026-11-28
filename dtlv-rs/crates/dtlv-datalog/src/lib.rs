@@ -1,8 +1,8 @@
-pub mod parser;
 mod entity;
 mod idoc;
 mod magic;
 mod optimizer;
+pub mod parser;
 mod pull;
 mod query;
 mod snapshot;
@@ -12,15 +12,15 @@ mod wal;
 pub use dtlv_search::{FtsConfig as FulltextConfig, Query as FtsQuery};
 pub use entity::Entity;
 pub use idoc::{
-    apply_patch, idoc_get, idoc_value, idoc_value_edn, idoc_value_markdown, normalize_header, pattern_predicates,
-    PatchOp, PathSeg, JSON_NULL,
+    JSON_NULL, PatchOp, PathSeg, apply_patch, idoc_get, idoc_value, idoc_value_edn,
+    idoc_value_markdown, normalize_header, pattern_predicates,
 };
 pub use optimizer::{Access, AnalyzeStep, PlanStep};
 pub use parser::QueryInput;
 pub use pull::{PreparedPull, PullSelector, PullValue};
-pub use query::{like_match, Pattern, Pred, PreparedQuery, Query, QueryFn, QueryResult, Term};
+pub use query::{Pattern, Pred, PreparedQuery, Query, QueryFn, QueryResult, Term, like_match};
 pub use tx::{EntityRef, TxDatum, TxFn, TxItem, TxReport, TxVal, TxView};
-pub use wal::{read_records as read_wal_records, Durability};
+pub use wal::{Durability, read_records as read_wal_records};
 
 pub(crate) use query::seed_envs;
 #[cfg(test)]
@@ -30,11 +30,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use dtlv_codec::{
-    decode_ave_entity, decode_value, encode_aev_key, encode_av_prefix, encode_eav_key, encode_value, AttrId,
-    CodecError, EntityId, Value,
+    AttrId, CodecError, EntityId, Value, decode_ave_entity, decode_value, encode_aev_key,
+    encode_av_prefix, encode_eav_key, encode_value,
 };
 use dtlv_kv::{KvError, KvStore, RawDb, ReadTxn, WriteTxn};
-use dtlv_search::{FullTextIndex, FtsConfig, Metric, VectorIndex};
+use dtlv_search::{FtsConfig, FullTextIndex, Metric, VectorIndex};
 use parser::ParseError;
 use thiserror::Error;
 
@@ -236,7 +236,12 @@ pub(crate) fn attr_spec_key(aid: AttrId) -> [u8; 14] {
     k
 }
 
-pub(crate) fn save_attr_spec(meta: &RawDb, wtxn: &mut WriteTxn<'_>, aid: AttrId, spec: &AttrSpec) -> Result<(), DatalogError> {
+pub(crate) fn save_attr_spec(
+    meta: &RawDb,
+    wtxn: &mut WriteTxn<'_>,
+    aid: AttrId,
+    spec: &AttrSpec,
+) -> Result<(), DatalogError> {
     let bytes = serde_json::to_vec(spec).map_err(|e| DatalogError::Schema(e.to_string()))?;
     meta.put(wtxn, &attr_spec_key(aid), &bytes)?;
     Ok(())
@@ -300,7 +305,10 @@ impl Conn {
     }
 
     /// Open or create a single-file SQLite-backed Datalog connection at `path` (WAL mode).
-    pub fn open_sqlite<P: AsRef<Path>>(path: P, schema: Vec<AttrSpec>) -> Result<Self, DatalogError> {
+    pub fn open_sqlite<P: AsRef<Path>>(
+        path: P,
+        schema: Vec<AttrSpec>,
+    ) -> Result<Self, DatalogError> {
         let store = KvStore::open_sqlite(path)?;
         Self::init_from_store(store, schema)
     }
@@ -418,14 +426,22 @@ impl Conn {
         let mut tuple_specs = Vec::new();
         let mut tuple_targets = HashSet::new();
         for (&aid, spec) in &attrs {
-            let Some(sources) = &spec.tuple_sources else { continue };
+            let Some(sources) = &spec.tuple_sources else {
+                continue;
+            };
             let mut src_ids = Vec::with_capacity(sources.len());
             for name in sources {
                 let sid = *attr_ids.get(name).ok_or_else(|| {
-                    DatalogError::Schema(format!("tuple source {name} of {} is not in the schema", spec.name))
+                    DatalogError::Schema(format!(
+                        "tuple source {name} of {} is not in the schema",
+                        spec.name
+                    ))
                 })?;
                 let src = attrs.get(&sid).ok_or_else(|| {
-                    DatalogError::Schema(format!("tuple source {name} of {} is not in the schema", spec.name))
+                    DatalogError::Schema(format!(
+                        "tuple source {name} of {} is not in the schema",
+                        spec.name
+                    ))
                 })?;
                 if src.cardinality == Cardinality::Many || src.tuple_sources.is_some() {
                     return Err(DatalogError::Schema(format!(
@@ -601,10 +617,13 @@ impl Conn {
         encode_av_prefix(aid, end, &mut e_key);
         e_key.extend_from_slice(&u64::MAX.to_be_bytes());
         let mut out = Vec::new();
-        for item in self
-            .ave
-            .range(rtxn, &(std::ops::Bound::Included(s_key.as_slice()), std::ops::Bound::Included(e_key.as_slice())))?
-        {
+        for item in self.ave.range(
+            rtxn,
+            &(
+                std::ops::Bound::Included(s_key.as_slice()),
+                std::ops::Bound::Included(e_key.as_slice()),
+            ),
+        )? {
             let (k, _) = item?;
             let eid = decode_ave_entity(&k)?;
             let (raw_val, _) = dtlv_codec::decode_escaped_bytes(&k[4..k.len() - 8])?;
@@ -779,10 +798,13 @@ impl Conn {
     ) -> Result<(), DatalogError> {
         let rtxn = self.store.read_txn()?;
         if !self.idoc_idx.is_empty(&rtxn)? {
-            return Err(DatalogError::Type("idoc domains must be set before documents are indexed".into()));
+            return Err(DatalogError::Type(
+                "idoc domains must be set before documents are indexed".into(),
+            ));
         }
         drop(rtxn);
-        self.idoc_domains.insert(name.to_owned(), IdocDomain { indexed, excluded });
+        self.idoc_domains
+            .insert(name.to_owned(), IdocDomain { indexed, excluded });
         Ok(())
     }
 
@@ -828,7 +850,9 @@ impl Conn {
     /// Largest entity id allocated so far (0 when none).
     pub fn max_eid(&self, rtxn: &ReadTxn<'_>) -> Result<EntityId, DatalogError> {
         Ok(match self.meta.get(rtxn, NEXT_EID_KEY)? {
-            Some(b) if b.len() == 8 => u64::from_be_bytes(b.as_ref().try_into().unwrap()).saturating_sub(1),
+            Some(b) if b.len() == 8 => {
+                u64::from_be_bytes(b.as_ref().try_into().unwrap()).saturating_sub(1)
+            }
             _ => 0,
         })
     }
@@ -861,7 +885,10 @@ impl Conn {
         let mut out = Vec::new();
         for item in self.ave.range(
             rtxn,
-            &(std::ops::Bound::Included(&lo[..]), std::ops::Bound::Included(hi.as_slice())),
+            &(
+                std::ops::Bound::Included(&lo[..]),
+                std::ops::Bound::Included(hi.as_slice()),
+            ),
         )? {
             let (k, _) = item?;
             let eid = decode_ave_entity(&k)?;
@@ -904,7 +931,9 @@ impl Conn {
             return Ok(out);
         }
         let indexed_av = match (aid, v) {
-            (Some(aid), Some(val)) if self.attrs.get(&aid).is_some_and(|s| s.index) => Some((aid, val)),
+            (Some(aid), Some(val)) if self.attrs.get(&aid).is_some_and(|s| s.index) => {
+                Some((aid, val))
+            }
             _ => None,
         };
         if let Some((aid, val)) = indexed_av {
@@ -912,7 +941,11 @@ impl Conn {
             encode_av_prefix(aid, val, &mut pref);
             for item in self.ave.prefix_iter(rtxn, &pref)? {
                 let (k, _) = item?;
-                out.push((decode_ave_entity(&k)?, a.unwrap_or_default().to_owned(), val.clone()));
+                out.push((
+                    decode_ave_entity(&k)?,
+                    a.unwrap_or_default().to_owned(),
+                    val.clone(),
+                ));
             }
             return Ok(out);
         }
@@ -977,8 +1010,14 @@ impl Conn {
     ) -> Result<(), DatalogError> {
         for name in del {
             let aid = self.attr_id(name)?;
-            if self.tuple_specs.iter().any(|(_, _, srcs)| srcs.contains(&aid)) {
-                return Err(DatalogError::Schema(format!("{name} is a source of a tuple attribute")));
+            if self
+                .tuple_specs
+                .iter()
+                .any(|(_, _, srcs)| srcs.contains(&aid))
+            {
+                return Err(DatalogError::Schema(format!(
+                    "{name} is a source of a tuple attribute"
+                )));
             }
         }
         for (old, new) in rename {
@@ -987,7 +1026,9 @@ impl Conn {
                 || add.iter().any(|s| s.name == *new)
                 || rename.iter().filter(|(_, n)| n == new).count() > 1;
             if clashes || del.contains(old) {
-                return Err(DatalogError::Schema(format!("cannot rename {old} to {new}")));
+                return Err(DatalogError::Schema(format!(
+                    "cannot rename {old} to {new}"
+                )));
             }
         }
         // Each add: (spec, existing aid if the attribute already exists and needs an index/fulltext backfill)
@@ -1002,7 +1043,11 @@ impl Conn {
             match self.attr_ids.get(&spec.name).copied() {
                 None => plan.push((spec, None)),
                 Some(aid) => {
-                    let old = self.attrs.get(&aid).cloned().unwrap_or_else(|| AttrSpec::new(spec.name.clone()));
+                    let old = self
+                        .attrs
+                        .get(&aid)
+                        .cloned()
+                        .unwrap_or_else(|| AttrSpec::new(spec.name.clone()));
                     let same_immutable = old.cardinality == spec.cardinality
                         && old.unique == spec.unique
                         && old.is_component == spec.is_component
@@ -1022,7 +1067,10 @@ impl Conn {
                             spec.name
                         )));
                     }
-                    if old.index != spec.index || old.fulltext != spec.fulltext || old.noindex != spec.noindex {
+                    if old.index != spec.index
+                        || old.fulltext != spec.fulltext
+                        || old.noindex != spec.noindex
+                    {
                         plan.push((spec, Some(aid)));
                     }
                 }
@@ -1090,7 +1138,8 @@ impl Conn {
                             self.ave.put(&mut wtxn, &ave_buf, &[])?;
                         }
                         if need_fts && let Some(text) = val.as_str() {
-                            self.fts.index_entry(&mut wtxn, &fts_key(eid, aid, &val), text)?;
+                            self.fts
+                                .index_entry(&mut wtxn, &fts_key(eid, aid, &val), text)?;
                         }
                     }
                 }
@@ -1098,7 +1147,8 @@ impl Conn {
             save_attr_spec(&self.meta, &mut wtxn, aid, spec)?;
             new_entries.push((aid, spec.clone()));
         }
-        self.meta.put(&mut wtxn, NEXT_AID_KEY, &next_aid.to_be_bytes())?;
+        self.meta
+            .put(&mut wtxn, NEXT_AID_KEY, &next_aid.to_be_bytes())?;
         wtxn.commit()?;
 
         // Commit succeeded: mirror the change in memory.
@@ -1200,10 +1250,7 @@ mod tests {
             let rows = conn.q(&rtxn, &q).unwrap();
             assert_eq!(
                 rows,
-                vec![vec![
-                    Value::Str("US0378331005".into()),
-                    Value::F64(4.0)
-                ]]
+                vec![vec![Value::Str("US0378331005".into()), Value::F64(4.0)]]
             );
 
             // Fulltext search via Datalog
@@ -1300,8 +1347,14 @@ mod tests {
 
         // Corporate hierarchy: SEC-1 -> SEC-2 -> SEC-3 (parent chain)
         conn.transact(&[
-            TxItem::Assert(Some(ids[1]), vec![(":corp/parent".into(), Value::Ref(ids[0]))]),
-            TxItem::Assert(Some(ids[2]), vec![(":corp/parent".into(), Value::Ref(ids[1]))]),
+            TxItem::Assert(
+                Some(ids[1]),
+                vec![(":corp/parent".into(), Value::Ref(ids[0]))],
+            ),
+            TxItem::Assert(
+                Some(ids[2]),
+                vec![(":corp/parent".into(), Value::Ref(ids[1]))],
+            ),
         ])
         .unwrap();
 
@@ -1315,7 +1368,10 @@ mod tests {
                 &[Value::Str("AAPL".into())],
             )
             .unwrap();
-        assert_eq!(res, QueryResult::Scalar(Some(Value::Str("US0378331005".into()))));
+        assert_eq!(
+            res,
+            QueryResult::Scalar(Some(Value::Str("US0378331005".into())))
+        );
 
         // 2. `or` + `not` + collection :find
         let res = conn
@@ -1352,9 +1408,21 @@ mod tests {
             )
             .unwrap();
         if let QueryResult::Rel(rows) = res {
-            assert!(rows.contains(&vec![Value::Str("XNAS".into()), Value::I64(1), Value::I64(100)]));
-            assert!(rows.contains(&vec![Value::Str("XNYS".into()), Value::I64(2), Value::I64(60)]));
-            assert!(rows.contains(&vec![Value::Str("XLON".into()), Value::I64(1), Value::I64(1000)]));
+            assert!(rows.contains(&vec![
+                Value::Str("XNAS".into()),
+                Value::I64(1),
+                Value::I64(100)
+            ]));
+            assert!(rows.contains(&vec![
+                Value::Str("XNYS".into()),
+                Value::I64(2),
+                Value::I64(60)
+            ]));
+            assert!(rows.contains(&vec![
+                Value::Str("XLON".into()),
+                Value::I64(1),
+                Value::I64(1000)
+            ]));
         } else {
             panic!("expected Rel");
         }
@@ -1427,8 +1495,14 @@ mod tests {
                     vec![
                         (":sec/id".into(), TxVal::Val(Value::Str("SEC-1".into()))),
                         (":sec/ticker".into(), TxVal::Val(Value::Str("AAPL".into()))),
-                        (":sec/isin".into(), TxVal::Val(Value::Str("US0378331005".into()))),
-                        (":sec/name".into(), TxVal::Val(Value::Str("Apple Inc.".into()))),
+                        (
+                            ":sec/isin".into(),
+                            TxVal::Val(Value::Str("US0378331005".into())),
+                        ),
+                        (
+                            ":sec/name".into(),
+                            TxVal::Val(Value::Str("Apple Inc.".into())),
+                        ),
                         (":sec/tag".into(), TxVal::Val(Value::Str("TECH".into()))),
                         (":sec/tag".into(), TxVal::Val(Value::Str("SP500".into()))),
                         (":sec/venue".into(), TxVal::TempRef("v1".into())),
@@ -1456,14 +1530,14 @@ mod tests {
                     &[
                         PullSelector::Attr(":sec/ticker".into()),
                         PullSelector::Attr(":sec/tag".into()),
-                        PullSelector::Nested(
-                            ":sec/venue".into(),
-                            vec![PullSelector::All],
-                        ),
+                        PullSelector::Nested(":sec/venue".into(), vec![PullSelector::All]),
                     ],
                 )
                 .unwrap();
-            assert_eq!(pulled.get(":sec/ticker"), Some(&PullValue::Single(Value::Str("AAPL".into()))));
+            assert_eq!(
+                pulled.get(":sec/ticker"),
+                Some(&PullValue::Single(Value::Str("AAPL".into())))
+            );
             assert_eq!(
                 pulled.get(":sec/tag"),
                 Some(&PullValue::Many(vec![
@@ -1475,7 +1549,11 @@ mod tests {
 
             // Reverse pull on venue_eid
             let rev = conn
-                .pull_pattern(&rtxn, venue_eid, &[PullSelector::Reverse(":sec/venue".into())])
+                .pull_pattern(
+                    &rtxn,
+                    venue_eid,
+                    &[PullSelector::Reverse(":sec/venue".into())],
+                )
                 .unwrap();
             assert_eq!(
                 rev.get(":_sec/venue"),
@@ -1508,7 +1586,10 @@ mod tests {
         // 5. Component cascade delete: retracting sec_eid also retracts venue_eid & FTS
         conn.transact(&[TxItem::RetractEntity(sec_eid)]).unwrap();
         let rtxn2 = conn.read_txn().unwrap();
-        assert_eq!(conn.get_attr(&rtxn2, venue_eid, ":venue/mic").unwrap(), None);
+        assert_eq!(
+            conn.get_attr(&rtxn2, venue_eid, ":venue/mic").unwrap(),
+            None
+        );
         assert!(conn.fulltext_search(&rtxn2, "apple", 5).unwrap().is_empty());
     }
 }
@@ -1540,10 +1621,18 @@ mod wal_abort_tests {
 
         // The failed transaction is not visible, and the log now holds an abort marker for it.
         let rtxn = conn.read_txn().unwrap();
-        assert_eq!(conn.lookup_entity_by_av(&rtxn, ":w/name", &Value::Str("lost".into())).unwrap(), None);
+        assert_eq!(
+            conn.lookup_entity_by_av(&rtxn, ":w/name", &Value::Str("lost".into()))
+                .unwrap(),
+            None
+        );
         drop(rtxn);
         let records = read_wal_records(&dir.path().join("wal.log")).unwrap();
-        assert_eq!(records.len(), 1, "only the committed transaction is replayable");
+        assert_eq!(
+            records.len(),
+            1,
+            "only the committed transaction is replayable"
+        );
 
         // The connection keeps working after the failure.
         conn.transact(&[name("after")]).unwrap();
@@ -1552,10 +1641,17 @@ mod wal_abort_tests {
         // After a restart, replay applies the committed records and skips the aborted one.
         let conn = Conn::open_wal(&db, dir.path(), schema(), Durability::Strict).unwrap();
         let rtxn = conn.read_txn().unwrap();
-        let has = |n: &str| conn.lookup_entity_by_av(&rtxn, ":w/name", &Value::Str(n.into())).unwrap().is_some();
+        let has = |n: &str| {
+            conn.lookup_entity_by_av(&rtxn, ":w/name", &Value::Str(n.into()))
+                .unwrap()
+                .is_some()
+        };
         assert!(has("kept"));
         assert!(has("after"));
-        assert!(!has("lost"), "aborted transaction was replayed after restart");
+        assert!(
+            !has("lost"),
+            "aborted transaction was replayed after restart"
+        );
     }
 
     #[test]

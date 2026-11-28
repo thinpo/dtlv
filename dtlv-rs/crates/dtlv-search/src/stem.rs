@@ -38,7 +38,12 @@ fn regions(w: &[u8]) -> (usize, usize) {
 /// A short syllable ends the word: non-vowel, vowel, non-vowel (not w, x, or Y), or a two-letter vowel-consonant word.
 fn short_syllable_end(w: &[u8]) -> bool {
     let n = w.len();
-    if n >= 3 && !vowel(w[n - 3]) && vowel(w[n - 2]) && !vowel(w[n - 1]) && !matches!(w[n - 1], b'w' | b'x' | b'Y') {
+    if n >= 3
+        && !vowel(w[n - 3])
+        && vowel(w[n - 2])
+        && !vowel(w[n - 1])
+        && !matches!(w[n - 1], b'w' | b'x' | b'Y')
+    {
         return true;
     }
     n == 2 && vowel(w[0]) && !vowel(w[1])
@@ -80,7 +85,13 @@ fn step1b(w: &mut Vec<u8>, r1: usize) {
         w.truncate(stem_len);
         if ends(w, "at") || ends(w, "bl") || ends(w, "iz") {
             w.push(b'e');
-        } else if w.len() >= 2 && w[w.len() - 1] == w[w.len() - 2] && matches!(w[w.len() - 1], b'b' | b'd' | b'f' | b'g' | b'm' | b'n' | b'p' | b'r' | b't') {
+        } else if w.len() >= 2
+            && w[w.len() - 1] == w[w.len() - 2]
+            && matches!(
+                w[w.len() - 1],
+                b'b' | b'd' | b'f' | b'g' | b'm' | b'n' | b'p' | b'r' | b't'
+            )
+        {
             w.pop();
         } else if regions(w).0 >= w.len() && short_syllable_end(w) {
             w.push(b'e');
@@ -104,7 +115,11 @@ fn replace_longest(
     region: usize,
     allowed: impl Fn(&str, &[u8]) -> bool,
 ) -> bool {
-    let Some(&(suf, rep)) = table.iter().filter(|(s, _)| ends(w, s)).max_by_key(|(s, _)| s.len()) else {
+    let Some(&(suf, rep)) = table
+        .iter()
+        .filter(|(s, _)| ends(w, s))
+        .max_by_key(|(s, _)| s.len())
+    else {
         return false;
     };
     let stem_len = w.len() - suf.len();
@@ -244,14 +259,21 @@ pub fn stem_en(word: &str) -> String {
 
     // Step 2: only the longest suffix counts; `li` needs a valid li-ending before it, `ogi` needs `l`.
     replace_longest(&mut w, STEP2, r1, |suf, stem| match suf {
-        "li" => matches!(stem.last(), Some(b'c' | b'd' | b'e' | b'g' | b'h' | b'k' | b'm' | b'n' | b'r' | b't')),
+        "li" => matches!(
+            stem.last(),
+            Some(b'c' | b'd' | b'e' | b'g' | b'h' | b'k' | b'm' | b'n' | b'r' | b't')
+        ),
         "ogi" => stem.last() == Some(&b'l'),
         _ => true,
     });
 
     // Step 3: `ative` must lie in R2; the rest in R1.
     replace_longest(&mut w, STEP3, 0, |suf, stem| {
-        if suf == "ative" { stem.len() >= r2 } else { stem.len() >= r1 }
+        if suf == "ative" {
+            stem.len() >= r2
+        } else {
+            stem.len() >= r1
+        }
     });
 
     // Step 4: deletions in R2; `ion` also needs an s or t before it.
@@ -291,27 +313,78 @@ mod tests {
     #[test]
     fn matches_snowball_english_reference_words() {
         let cases = [
-            ("consign", "consign"), ("consigned", "consign"), ("running", "run"),
-            ("caresses", "caress"), ("ponies", "poni"), ("ties", "tie"), ("cats", "cat"),
-            ("feed", "feed"), ("agreed", "agre"), ("plastered", "plaster"), ("motoring", "motor"),
-            ("sing", "sing"), ("conflated", "conflat"), ("troubled", "troubl"), ("sized", "size"),
-            ("hopping", "hop"), ("falling", "fall"), ("hissing", "hiss"), ("fizzed", "fizz"),
-            ("failing", "fail"), ("filing", "file"), ("happy", "happi"), ("relational", "relat"),
-            ("conditional", "condit"), ("rational", "ration"), ("valenci", "valenc"),
-            ("digitizer", "digit"), ("radicalli", "radic"), ("differentli", "differ"),
-            ("operator", "oper"), ("feudalism", "feudal"), ("decisiveness", "decis"),
-            ("hopefulness", "hope"), ("callousness", "callous"), ("formaliti", "formal"),
-            ("sensitiviti", "sensit"), ("triplicate", "triplic"), ("formative", "format"),
-            ("formalize", "formal"), ("electriciti", "electr"), ("electrical", "electr"),
-            ("hopeful", "hope"), ("goodness", "good"), ("revival", "reviv"), ("allowance", "allow"),
-            ("inference", "infer"), ("airliner", "airlin"), ("gyroscopic", "gyroscop"),
-            ("adjustable", "adjust"), ("defensible", "defens"), ("irritant", "irrit"),
-            ("replacement", "replac"), ("adjustment", "adjust"), ("dependent", "depend"),
-            ("adoption", "adopt"), ("communism", "communism"), ("activate", "activ"),
-            ("effective", "effect"), ("bowdlerize", "bowdler"), ("probate", "probat"),
-            ("rate", "rate"), ("cease", "ceas"), ("controll", "control"), ("roll", "roll"),
-            ("skis", "ski"), ("dying", "die"), ("sky", "sky"), ("gently", "gentl"), ("news", "news"),
-            ("generalization", "general"), ("connections", "connect"), ("running", "run"),
+            ("consign", "consign"),
+            ("consigned", "consign"),
+            ("running", "run"),
+            ("caresses", "caress"),
+            ("ponies", "poni"),
+            ("ties", "tie"),
+            ("cats", "cat"),
+            ("feed", "feed"),
+            ("agreed", "agre"),
+            ("plastered", "plaster"),
+            ("motoring", "motor"),
+            ("sing", "sing"),
+            ("conflated", "conflat"),
+            ("troubled", "troubl"),
+            ("sized", "size"),
+            ("hopping", "hop"),
+            ("falling", "fall"),
+            ("hissing", "hiss"),
+            ("fizzed", "fizz"),
+            ("failing", "fail"),
+            ("filing", "file"),
+            ("happy", "happi"),
+            ("relational", "relat"),
+            ("conditional", "condit"),
+            ("rational", "ration"),
+            ("valenci", "valenc"),
+            ("digitizer", "digit"),
+            ("radicalli", "radic"),
+            ("differentli", "differ"),
+            ("operator", "oper"),
+            ("feudalism", "feudal"),
+            ("decisiveness", "decis"),
+            ("hopefulness", "hope"),
+            ("callousness", "callous"),
+            ("formaliti", "formal"),
+            ("sensitiviti", "sensit"),
+            ("triplicate", "triplic"),
+            ("formative", "format"),
+            ("formalize", "formal"),
+            ("electriciti", "electr"),
+            ("electrical", "electr"),
+            ("hopeful", "hope"),
+            ("goodness", "good"),
+            ("revival", "reviv"),
+            ("allowance", "allow"),
+            ("inference", "infer"),
+            ("airliner", "airlin"),
+            ("gyroscopic", "gyroscop"),
+            ("adjustable", "adjust"),
+            ("defensible", "defens"),
+            ("irritant", "irrit"),
+            ("replacement", "replac"),
+            ("adjustment", "adjust"),
+            ("dependent", "depend"),
+            ("adoption", "adopt"),
+            ("communism", "communism"),
+            ("activate", "activ"),
+            ("effective", "effect"),
+            ("bowdlerize", "bowdler"),
+            ("probate", "probat"),
+            ("rate", "rate"),
+            ("cease", "ceas"),
+            ("controll", "control"),
+            ("roll", "roll"),
+            ("skis", "ski"),
+            ("dying", "die"),
+            ("sky", "sky"),
+            ("gently", "gentl"),
+            ("news", "news"),
+            ("generalization", "general"),
+            ("connections", "connect"),
+            ("running", "run"),
         ];
         for (input, want) in cases {
             assert_eq!(stem_en(input), want, "stem of {input}");

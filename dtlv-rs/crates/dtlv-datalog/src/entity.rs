@@ -23,7 +23,12 @@ impl<'a, 'r> Entity<'a, 'r> {
     /// One attribute. Returns `None` when the entity has no value for it.
     pub fn get(&self, attr: &str) -> Result<Option<Value>, DatalogError> {
         let aid = self.conn.attr_id(attr)?;
-        if self.conn.attrs.get(&aid).is_some_and(|s| s.cardinality == crate::Cardinality::Many) {
+        if self
+            .conn
+            .attrs
+            .get(&aid)
+            .is_some_and(|s| s.cardinality == crate::Cardinality::Many)
+        {
             let vals = self.conn.get_attr_many(self.rtxn, self.eid, attr)?;
             return Ok((!vals.is_empty()).then_some(Value::Tuple(vals)));
         }
@@ -34,8 +39,16 @@ impl<'a, 'r> Entity<'a, 'r> {
     pub fn touch(&self) -> Result<BTreeMap<String, Value>, DatalogError> {
         let mut many: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let mut one: BTreeMap<String, Value> = BTreeMap::new();
-        for (_, attr, val) in self.conn.search_datoms(self.rtxn, Some(self.eid), None, None)? {
-            if self.conn.attrs.get(&self.conn.attr_id(&attr)?).is_some_and(|s| s.cardinality == crate::Cardinality::Many) {
+        for (_, attr, val) in self
+            .conn
+            .search_datoms(self.rtxn, Some(self.eid), None, None)?
+        {
+            if self
+                .conn
+                .attrs
+                .get(&self.conn.attr_id(&attr)?)
+                .is_some_and(|s| s.cardinality == crate::Cardinality::Many)
+            {
                 many.entry(attr).or_default().push(val);
             } else {
                 one.insert(attr, val);
@@ -51,7 +64,11 @@ impl<'a, 'r> Entity<'a, 'r> {
 impl Conn {
     /// An entity view for `eid`. Nothing is read until an attribute is asked for.
     pub fn entity<'a, 'r>(&'a self, rtxn: &'a ReadTxn<'r>, eid: EntityId) -> Entity<'a, 'r> {
-        Entity { conn: self, rtxn, eid }
+        Entity {
+            conn: self,
+            rtxn,
+            eid,
+        }
     }
 
     /// The entity whose unique attribute `attr` equals `val`, if any.
@@ -61,7 +78,13 @@ impl Conn {
         attr: &str,
         val: &Value,
     ) -> Result<Option<Entity<'a, 'r>>, DatalogError> {
-        Ok(self.lookup_entity_by_av(rtxn, attr, val)?.map(|eid| Entity { conn: self, rtxn, eid }))
+        Ok(self
+            .lookup_entity_by_av(rtxn, attr, val)?
+            .map(|eid| Entity {
+                conn: self,
+                rtxn,
+                eid,
+            }))
     }
 }
 

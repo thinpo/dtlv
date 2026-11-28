@@ -7,11 +7,11 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use dtlv_codec::{encode_av_prefix, Value};
+use dtlv_codec::{Value, encode_av_prefix};
 use dtlv_kv::ReadTxn;
 
-use crate::parser::{parse_query_inputs, Clause, ExprTerm, FtsArg};
-use crate::{seed_envs, Conn, DatalogError, QueryInput};
+use crate::parser::{Clause, ExprTerm, FtsArg, parse_query_inputs};
+use crate::{Conn, DatalogError, QueryInput, seed_envs};
 
 /// Entries counted per index range when estimating; larger ranges are reported at this bound.
 const COUNT_CAP: u64 = 10_000;
@@ -157,7 +157,14 @@ impl Conn {
     }
 
     /// Estimated cost and access path of a datom clause under the current bindings.
-    fn datom_cost(&self, rtxn: Option<&ReadTxn<'_>>, e: &ExprTerm, a: &str, v: &ExprTerm, bound: &HashSet<String>) -> Result<(u64, Access), DatalogError> {
+    fn datom_cost(
+        &self,
+        rtxn: Option<&ReadTxn<'_>>,
+        e: &ExprTerm,
+        a: &str,
+        v: &ExprTerm,
+        bound: &HashSet<String>,
+    ) -> Result<(u64, Access), DatalogError> {
         let known = |t: &ExprTerm| match t {
             ExprTerm::Val(_) => true,
             ExprTerm::Var(x) => bound.contains(x),
@@ -174,7 +181,9 @@ impl Conn {
             (true, true) => (1, Access::EavPoint),
             (true, false) => (2, Access::EavPrefix),
             (false, true) if indexed => match (rtxn, v) {
-                (Some(r), ExprTerm::Val(val)) => (self.count_capped(r, aid, val)?.max(1), Access::AveRange),
+                (Some(r), ExprTerm::Val(val)) => {
+                    (self.count_capped(r, aid, val)?.max(1), Access::AveRange)
+                }
                 _ => (10, Access::AveRange),
             },
             (false, true) => (SCAN_COST, Access::HashProbe),
@@ -184,17 +193,31 @@ impl Conn {
 
     /// Reorders the datom clauses inside each contiguous run, cheapest first, and leaves every other clause in place.
     /// Nested `or`/`or-join`/`not`/`not-join` bodies are planned recursively under their scoped bindings.
-    pub(crate) fn plan_clauses(&self, rtxn: &ReadTxn<'_>, bound: &HashSet<String>, clauses: Vec<Clause>) -> Result<Vec<Clause>, DatalogError> {
+    pub(crate) fn plan_clauses(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        bound: &HashSet<String>,
+        clauses: Vec<Clause>,
+    ) -> Result<Vec<Clause>, DatalogError> {
         self.plan_clauses_opt(Some(rtxn), bound, clauses)
     }
 
     /// Structural planner for `prepare_query`, which must not open a second `ReadTxn` on LMDB threads
     /// that already hold one.
-    pub(crate) fn plan_clauses_static(&self, bound: &HashSet<String>, clauses: Vec<Clause>) -> Result<Vec<Clause>, DatalogError> {
+    pub(crate) fn plan_clauses_static(
+        &self,
+        bound: &HashSet<String>,
+        clauses: Vec<Clause>,
+    ) -> Result<Vec<Clause>, DatalogError> {
         self.plan_clauses_opt(None, bound, clauses)
     }
 
-    fn plan_clauses_opt(&self, rtxn: Option<&ReadTxn<'_>>, bound: &HashSet<String>, clauses: Vec<Clause>) -> Result<Vec<Clause>, DatalogError> {
+    fn plan_clauses_opt(
+        &self,
+        rtxn: Option<&ReadTxn<'_>>,
+        bound: &HashSet<String>,
+        clauses: Vec<Clause>,
+    ) -> Result<Vec<Clause>, DatalogError> {
         let mut bound = bound.clone();
         let mut out = Vec::with_capacity(clauses.len());
         let mut run: Vec<Clause> = Vec::new();
@@ -228,7 +251,11 @@ impl Conn {
                     Clause::Not(pi)
                 }
                 Clause::NotJoin(join, inner) => {
-                    let scoped: HashSet<String> = join.iter().filter(|v| bound.contains(*v)).cloned().collect();
+                    let scoped: HashSet<String> = join
+                        .iter()
+                        .filter(|v| bound.contains(*v))
+                        .cloned()
+                        .collect();
                     let pi = self.plan_clauses_opt(rtxn, &scoped, inner)?;
                     Clause::NotJoin(join, pi)
                 }
@@ -243,11 +270,19 @@ impl Conn {
         Ok(out)
     }
 
-    fn order_run(&self, rtxn: Option<&ReadTxn<'_>>, mut run: Vec<Clause>, bound: &mut HashSet<String>, out: &mut Vec<Clause>) -> Result<(), DatalogError> {
+    fn order_run(
+        &self,
+        rtxn: Option<&ReadTxn<'_>>,
+        mut run: Vec<Clause>,
+        bound: &mut HashSet<String>,
+        out: &mut Vec<Clause>,
+    ) -> Result<(), DatalogError> {
         while !run.is_empty() {
             let mut best: Option<(usize, u64)> = None;
             for (i, c) in run.iter().enumerate() {
-                let Clause::Datom(e, a, v) = c else { unreachable!("runs hold datom clauses only") };
+                let Clause::Datom(e, a, v) = c else {
+                    unreachable!("runs hold datom clauses only")
+                };
                 let (cost, _) = self.datom_cost(rtxn, e, a, v, bound)?;
                 if best.is_none_or(|(_, b)| cost < b) {
                     best = Some((i, cost));
@@ -262,7 +297,12 @@ impl Conn {
     }
 
     /// The plan for a query: clauses in evaluation order, with their access paths and estimates.
-    pub fn explain(&self, rtxn: &ReadTxn<'_>, query: &str, inputs: &[QueryInput]) -> Result<Vec<PlanStep>, DatalogError> {
+    pub fn explain(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        query: &str,
+        inputs: &[QueryInput],
+    ) -> Result<Vec<PlanStep>, DatalogError> {
         let parsed = parse_query_inputs(query, inputs)?;
         let bound: HashSet<String> = parsed.in_vars.iter().cloned().collect();
         let clauses = self.plan_clauses(rtxn, &bound, parsed.clauses)?;
@@ -273,14 +313,23 @@ impl Conn {
                 Clause::Datom(e, a, v) => self.datom_cost(Some(rtxn), e, a, v, &bound)?,
                 _ => (0, Access::Other),
             };
-            steps.push(PlanStep { clause: label(c), access, estimated_rows });
+            steps.push(PlanStep {
+                clause: label(c),
+                access,
+                estimated_rows,
+            });
             bind_after_clause(c, &mut bound);
         }
         Ok(steps)
     }
 
     /// Runs the planned query one prefix at a time, reporting rows and cumulative time after each clause.
-    pub fn analyze(&self, rtxn: &ReadTxn<'_>, query: &str, inputs: &[QueryInput]) -> Result<Vec<AnalyzeStep>, DatalogError> {
+    pub fn analyze(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        query: &str,
+        inputs: &[QueryInput],
+    ) -> Result<Vec<AnalyzeStep>, DatalogError> {
         let parsed = parse_query_inputs(query, inputs)?;
         let seed = seed_envs(&parsed.in_bindings, inputs)?;
         let bound: HashSet<String> = parsed.in_vars.iter().cloned().collect();
@@ -289,9 +338,12 @@ impl Conn {
         for end in 1..=clauses.len() {
             let start = Instant::now();
             let envs = self.eval_clauses(rtxn, &clauses[..end], seed.clone(), &HashMap::new())?;
-            steps.push(AnalyzeStep { clause: label(&clauses[end - 1]), rows: envs.len() as u64, elapsed: start.elapsed() });
+            steps.push(AnalyzeStep {
+                clause: label(&clauses[end - 1]),
+                rows: envs.len() as u64,
+                elapsed: start.elapsed(),
+            });
         }
         Ok(steps)
     }
 }
-

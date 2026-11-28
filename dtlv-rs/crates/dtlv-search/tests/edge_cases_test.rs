@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::thread;
 
 use dtlv_kv::{KvError, KvStore};
-use dtlv_search::{analyze, FtsConfig, FullTextIndex, Metric, Query, VectorIndex};
+use dtlv_search::{FtsConfig, FullTextIndex, Metric, Query, VectorIndex, analyze};
 use tempfile::tempdir;
 
 #[test]
@@ -94,23 +94,28 @@ fn fulltext_edge_cases_stopwords_positions_empty_and_config() {
     )
     .unwrap();
     // Empty & stopwords-only documents do not add doc count, and replace clears old entry.
-    fts.index_doc(&mut w, 1, "the quick and the fox fox").unwrap();
+    fts.index_doc(&mut w, 1, "the quick and the fox fox")
+        .unwrap();
     fts.index_doc(&mut w, 2, "the and of").unwrap();
     fts.index_doc(&mut w, 3, "fox quick").unwrap();
     w.commit().unwrap();
 
     // Changing config after indexing is rejected; setting identical config succeeds.
     let mut w = store.write_txn().unwrap();
-    assert!(matches!(fts.set_config(&mut w, FtsConfig::default()), Err(KvError::Config(_))));
-    assert!(fts
-        .set_config(
+    assert!(matches!(
+        fts.set_config(&mut w, FtsConfig::default()),
+        Err(KvError::Config(_))
+    ));
+    assert!(
+        fts.set_config(
             &mut w,
             FtsConfig {
                 index_positions: true,
                 ..FtsConfig::default()
             }
         )
-        .is_ok());
+        .is_ok()
+    );
     w.commit().unwrap();
 
     let r = store.read_txn().unwrap();
@@ -122,12 +127,18 @@ fn fulltext_edge_cases_stopwords_positions_empty_and_config() {
     assert_eq!(phrase_hits[0].0, 1);
 
     // Repeated adjacent term matches doc 1 ("fox fox").
-    let rep_hits = fts.search_query(&r, &Query::Phrase("fox fox".into()), 10).unwrap();
+    let rep_hits = fts
+        .search_query(&r, &Query::Phrase("fox fox".into()), 10)
+        .unwrap();
     assert_eq!(rep_hits.len(), 1);
     assert_eq!(rep_hits[0].0, 1);
 
     // Empty And, limit=0, Not
-    assert!(fts.search_query(&r, &Query::And(vec![]), 10).unwrap().is_empty());
+    assert!(
+        fts.search_query(&r, &Query::And(vec![]), 10)
+            .unwrap()
+            .is_empty()
+    );
     assert!(fts.search(&r, "fox", 0).unwrap().is_empty());
     let not_hits = fts
         .search_query(&r, &Query::Not(Box::new(Query::Term("quick".into()))), 10)
@@ -140,7 +151,12 @@ fn fulltext_edge_cases_stopwords_positions_empty_and_config() {
     fts.index_doc(&mut w, 1, "the and").unwrap();
     w.commit().unwrap();
     let r = store.read_txn().unwrap();
-    let fox: Vec<_> = fts.search(&r, "fox", 10).unwrap().into_iter().map(|(e, _)| e).collect();
+    let fox: Vec<_> = fts
+        .search(&r, "fox", 10)
+        .unwrap()
+        .into_iter()
+        .map(|(e, _)| e)
+        .collect();
     assert_eq!(fox, vec![3], "doc 1 gone, doc 3 still matches");
     assert!(analyze("the and of", FtsConfig::default()).is_empty());
 }

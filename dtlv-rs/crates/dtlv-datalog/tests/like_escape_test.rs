@@ -14,7 +14,10 @@ fn conn() -> Conn {
 fn names(conn: &Conn, q: &str) -> Vec<String> {
     let rtxn = conn.read_txn().unwrap();
     let mut out: Vec<String> = match conn.q_str(&rtxn, q, &[]).unwrap() {
-        QueryResult::Coll(v) => v.into_iter().map(|x| x.as_str().unwrap().to_owned()).collect(),
+        QueryResult::Coll(v) => v
+            .into_iter()
+            .map(|x| x.as_str().unwrap().to_owned())
+            .collect(),
         other => panic!("expected Coll, got {other:?}"),
     };
     out.sort();
@@ -25,23 +28,47 @@ fn names(conn: &Conn, q: &str) -> Vec<String> {
 fn default_escape_is_bang() {
     let c = conn();
     // `!%` is a literal percent sign, so only "100%" matches.
-    assert_eq!(names(&c, r#"[:find [?n ...] :where [?e :x/name ?n] [(like ?n "100!%")]]"#), vec!["100%"]);
+    assert_eq!(
+        names(
+            &c,
+            r#"[:find [?n ...] :where [?e :x/name ?n] [(like ?n "100!%")]]"#
+        ),
+        vec!["100%"]
+    );
     // `!!` is a literal bang: only "a!b" matches.
-    assert_eq!(names(&c, r#"[:find [?n ...] :where [?e :x/name ?n] [(like ?n "a!!b")]]"#), vec!["a!b"]);
+    assert_eq!(
+        names(
+            &c,
+            r#"[:find [?n ...] :where [?e :x/name ?n] [(like ?n "a!!b")]]"#
+        ),
+        vec!["a!b"]
+    );
     // Unescaped `_` is still one character.
-    assert_eq!(names(&c, r#"[:find [?n ...] :where [?e :x/name ?n] [(like ?n "a_b")]]"#), vec!["a!b", "a_b"]);
+    assert_eq!(
+        names(
+            &c,
+            r#"[:find [?n ...] :where [?e :x/name ?n] [(like ?n "a_b")]]"#
+        ),
+        vec!["a!b", "a_b"]
+    );
 }
 
 #[test]
 fn custom_escape_option_and_not_like() {
     let c = conn();
     assert_eq!(
-        names(&c, r#"[:find [?n ...] :where [?e :x/name ?n] [(like ?n "100|%" {:escape "|"})]]"#),
+        names(
+            &c,
+            r#"[:find [?n ...] :where [?e :x/name ?n] [(like ?n "100|%" {:escape "|"})]]"#
+        ),
         vec!["100%"]
     );
     // With `|` as the escape, `!` is an ordinary character.
     assert_eq!(
-        names(&c, r#"[:find [?n ...] :where [?e :x/name ?n] [(not-like ?n "a!b" {:escape "|"})]]"#),
+        names(
+            &c,
+            r#"[:find [?n ...] :where [?e :x/name ?n] [(not-like ?n "a!b" {:escape "|"})]]"#
+        ),
         vec!["100%", "100x", "a_b", "ab"]
     );
 }
@@ -50,6 +77,12 @@ fn custom_escape_option_and_not_like() {
 fn invalid_escape_in_a_constant_pattern_is_rejected() {
     let c = conn();
     let rtxn = c.read_txn().unwrap();
-    let err = c.q_str(&rtxn, r#"[:find [?n ...] :where [?e :x/name ?n] [(like ?n "a!b")]]"#, &[]).unwrap_err();
+    let err = c
+        .q_str(
+            &rtxn,
+            r#"[:find [?n ...] :where [?e :x/name ?n] [(like ?n "a!b")]]"#,
+            &[],
+        )
+        .unwrap_err();
     assert!(matches!(err, DatalogError::Parse(_)), "got {err:?}");
 }

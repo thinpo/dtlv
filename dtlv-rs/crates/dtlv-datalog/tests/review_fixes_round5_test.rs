@@ -8,9 +8,20 @@ const RULES: &str = r#"[
 
 #[test]
 fn a_constant_bound_rule_can_call_an_all_free_helper() {
-    let conn = Conn::open_mem(vec![AttrSpec::new(":x/id"), AttrSpec::new(":x/n"), AttrSpec::new(":h/v")]).unwrap();
+    let conn = Conn::open_mem(vec![
+        AttrSpec::new(":x/id"),
+        AttrSpec::new(":x/n"),
+        AttrSpec::new(":h/v"),
+    ])
+    .unwrap();
     conn.transact(&[
-        TxItem::Assert(None, vec![(":x/id".into(), Value::I64(1)), (":x/n".into(), Value::I64(10))]),
+        TxItem::Assert(
+            None,
+            vec![
+                (":x/id".into(), Value::I64(1)),
+                (":x/n".into(), Value::I64(10)),
+            ],
+        ),
         TxItem::Assert(None, vec![(":h/v".into(), Value::I64(99))]),
     ])
     .unwrap();
@@ -29,7 +40,13 @@ fn hash_probe_treats_negative_and_positive_zero_as_equal() {
     ])
     .unwrap();
     let rtxn = conn.read_txn().unwrap();
-    let r = conn.q_str(&rtxn, "[:find (count ?v) . :where [?a :l/x ?v] [?b :r/x ?v]]", &[]).unwrap();
+    let r = conn
+        .q_str(
+            &rtxn,
+            "[:find (count ?v) . :where [?a :l/x ?v] [?b :r/x ?v]]",
+            &[],
+        )
+        .unwrap();
     assert_eq!(r, QueryResult::Scalar(Some(Value::I64(1))));
 }
 
@@ -43,6 +60,8 @@ fn hash_probe_never_matches_nan() {
     ])
     .unwrap();
     let rtxn = conn.read_txn().unwrap();
-    let r = conn.q_str(&rtxn, "[:find ?v :where [?a :l/x ?v] [?b :r/x ?v]]", &[]).unwrap();
+    let r = conn
+        .q_str(&rtxn, "[:find ?v :where [?a :l/x ?v] [?b :r/x ?v]]", &[])
+        .unwrap();
     assert_eq!(r, QueryResult::Rel(vec![]));
 }

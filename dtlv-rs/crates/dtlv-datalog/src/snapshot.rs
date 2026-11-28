@@ -4,7 +4,7 @@ use std::path::Path;
 
 use dtlv_kv::{KvError, KvStore, ReadTxn};
 
-use crate::{fts_key, AttrSpec, Conn, DatalogError, IndexKind};
+use crate::{AttrSpec, Conn, DatalogError, IndexKind, fts_key};
 
 /// Removes the given suffixed variants of a SQLite path (e.g. `""`, `"-wal"`, `"-shm"`);
 /// missing files are fine.
@@ -119,7 +119,8 @@ impl Conn {
                 && dst.attrs[&aid].fulltext
                 && let Some(txt) = val.as_str()
             {
-                dst.fts.index_entry(&mut fwtxn, &fts_key(eid, aid, &val), txt)?;
+                dst.fts
+                    .index_entry(&mut fwtxn, &fts_key(eid, aid, &val), txt)?;
             }
         }
         fwtxn.commit()?;

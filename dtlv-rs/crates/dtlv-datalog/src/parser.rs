@@ -1,6 +1,6 @@
-use std::collections::HashMap;
 use dtlv_codec::Value;
 use dtlv_search::Query as FtsQuery;
+use std::collections::HashMap;
 
 use crate::PathSeg;
 use thiserror::Error;
@@ -303,7 +303,11 @@ pub enum Clause {
     Fulltext(FtsArg, String), // (query, entity_var)
     /// `[(idoc-match $ [:attr] {pattern}) [[?e ?a ?v]]]`: attribute (or all idoc attributes), predicates,
     /// and the `?e ?a ?v` output variables (`None` for `_`).
-    IdocMatch(Option<String>, Vec<(Vec<PathSeg>, ExprTerm)>, [Option<String>; 3]),
+    IdocMatch(
+        Option<String>,
+        Vec<(Vec<PathSeg>, ExprTerm)>,
+        [Option<String>; 3],
+    ),
     Or(Vec<Vec<Clause>>),
     /// `(or-join [?join ...] branch ...)`: branches may bind only the join vars into the outer scope.
     OrJoin(Vec<String>, Vec<Vec<Clause>>),
@@ -363,12 +367,17 @@ fn edn_to_term(edn: &Edn, in_map: Option<&HashMap<String, Value>>) -> Result<Exp
                 .iter()
                 .map(|i| match edn_to_term(i, in_map)? {
                     ExprTerm::Val(v) => Ok(v),
-                    _ => Err(ParseError::InvalidQuery("collection literals may contain only constants".into())),
+                    _ => Err(ParseError::InvalidQuery(
+                        "collection literals may contain only constants".into(),
+                    )),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(ExprTerm::Val(Value::Tuple(vals)))
         }
-        other => Err(ParseError::InvalidQuery(format!("unexpected term: {:?}", other))),
+        other => Err(ParseError::InvalidQuery(format!(
+            "unexpected term: {:?}",
+            other
+        ))),
     }
 }
 
@@ -400,7 +409,9 @@ fn parse_escape(opts: &Edn) -> Result<char, ParseError> {
             return Ok(c);
         }
     }
-    Err(ParseError::InvalidQuery("like options must be {:escape \"c\"}".into()))
+    Err(ParseError::InvalidQuery(
+        "like options must be {:escape \"c\"}".into(),
+    ))
 }
 
 /// Converts a full-text query literal: a string, `{:phrase "..."}`, `{:term "..."}`, `{:prefix "..."}`, or `[:and|:or|:not ...]`.
@@ -411,28 +422,46 @@ fn edn_to_fts(edn: &Edn) -> Result<FtsQuery, ParseError> {
             (Edn::Keyword(k), Edn::Str(s)) if k == ":phrase" => Ok(FtsQuery::Phrase(s.clone())),
             (Edn::Keyword(k), Edn::Str(s)) if k == ":term" => Ok(FtsQuery::Term(s.clone())),
             (Edn::Keyword(k), Edn::Str(s)) if k == ":prefix" => Ok(FtsQuery::Prefix(s.clone())),
-            _ => Err(ParseError::InvalidQuery("full-text map must be {:phrase \"...\"}, {:term \"...\"} or {:prefix \"...\"}".into())),
+            _ => Err(ParseError::InvalidQuery(
+                "full-text map must be {:phrase \"...\"}, {:term \"...\"} or {:prefix \"...\"}"
+                    .into(),
+            )),
         },
         Edn::Vec(items) if !items.is_empty() => {
             let op = match &items[0] {
                 Edn::Keyword(k) => k.as_str(),
-                _ => return Err(ParseError::InvalidQuery("full-text vector must start with :and, :or, or :not".into())),
+                _ => {
+                    return Err(ParseError::InvalidQuery(
+                        "full-text vector must start with :and, :or, or :not".into(),
+                    ));
+                }
             };
-            let children = items[1..].iter().map(edn_to_fts).collect::<Result<Vec<_>, _>>()?;
+            let children = items[1..]
+                .iter()
+                .map(edn_to_fts)
+                .collect::<Result<Vec<_>, _>>()?;
             match op {
                 ":and" => Ok(FtsQuery::And(children)),
                 ":or" => Ok(FtsQuery::Or(children)),
-                ":not" if children.len() == 1 => Ok(FtsQuery::Not(Box::new(children.into_iter().next().unwrap()))),
-                _ => Err(ParseError::InvalidQuery(format!("unknown full-text operator {op}"))),
+                ":not" if children.len() == 1 => Ok(FtsQuery::Not(Box::new(
+                    children.into_iter().next().unwrap(),
+                ))),
+                _ => Err(ParseError::InvalidQuery(format!(
+                    "unknown full-text operator {op}"
+                ))),
             }
         }
-        other => Err(ParseError::InvalidQuery(format!("invalid full-text query: {other:?}"))),
+        other => Err(ParseError::InvalidQuery(format!(
+            "invalid full-text query: {other:?}"
+        ))),
     }
 }
 
 /// `[(q <query> $ args...) <out>]`. Output is a relation `[[?a ?b ...]]`, or a single-column collection `[?a ...]`.
 fn parse_nested(inner: &[Edn], items: &[Edn]) -> Result<Clause, ParseError> {
-    let query = inner.get(1).ok_or_else(|| ParseError::InvalidQuery("q needs a query".into()))?;
+    let query = inner
+        .get(1)
+        .ok_or_else(|| ParseError::InvalidQuery("q needs a query".into()))?;
     let args: Vec<ExprTerm> = inner[2..]
         .iter()
         .filter(|e| !matches!(e, Edn::Symbol(s) if s == "$"))
@@ -441,17 +470,29 @@ fn parse_nested(inner: &[Edn], items: &[Edn]) -> Result<Clause, ParseError> {
     let var_or_none = |e: &Edn| match e {
         Edn::Symbol(s) if s == "_" => Ok(None),
         Edn::Symbol(s) if s.starts_with('?') => Ok(Some(s.clone())),
-        _ => Err(ParseError::InvalidQuery("nested query output must be ?vars or _".into())),
+        _ => Err(ParseError::InvalidQuery(
+            "nested query output must be ?vars or _".into(),
+        )),
     };
     let out: Vec<Option<String>> = match items.get(1) {
         Some(Edn::Vec(rows)) if rows.len() == 1 => match &rows[0] {
             Edn::Vec(cols) => cols.iter().map(var_or_none).collect::<Result<_, _>>()?,
-            _ => return Err(ParseError::InvalidQuery("nested query output must be [[?a ?b]]".into())),
+            _ => {
+                return Err(ParseError::InvalidQuery(
+                    "nested query output must be [[?a ?b]]".into(),
+                ));
+            }
         },
-        Some(Edn::Vec(cols)) if cols.len() == 2 && matches!(cols[1], Edn::Symbol(ref s) if s == "...") => {
+        Some(Edn::Vec(cols))
+            if cols.len() == 2 && matches!(cols[1], Edn::Symbol(ref s) if s == "...") =>
+        {
             vec![var_or_none(&cols[0])?]
         }
-        _ => return Err(ParseError::InvalidQuery("nested query output must be [[?a ?b]] or [?a ...]".into())),
+        _ => {
+            return Err(ParseError::InvalidQuery(
+                "nested query output must be [[?a ?b]] or [?a ...]".into(),
+            ));
+        }
     };
     let parsed = parse_query_edn(query.clone(), None)?;
     if parsed.find.len() != out.len() {
@@ -465,14 +506,30 @@ fn parse_nested(inner: &[Edn], items: &[Edn]) -> Result<Clause, ParseError> {
 }
 
 /// `[(idoc-match $ [:attr] {pattern}) [[?e ?a ?v]]]`.
-fn parse_idoc_match(inner: &[Edn], items: &[Edn], in_map: Option<&HashMap<String, Value>>) -> Result<Clause, ParseError> {
-    let args: Vec<&Edn> = inner[1..].iter().filter(|e| !matches!(e, Edn::Symbol(s) if s == "$")).collect();
+fn parse_idoc_match(
+    inner: &[Edn],
+    items: &[Edn],
+    in_map: Option<&HashMap<String, Value>>,
+) -> Result<Clause, ParseError> {
+    let args: Vec<&Edn> = inner[1..]
+        .iter()
+        .filter(|e| !matches!(e, Edn::Symbol(s) if s == "$"))
+        .collect();
     let (attr, pattern) = match args.as_slice() {
         [pattern] => (None, *pattern),
         [Edn::Keyword(a), pattern] => (Some(a.clone()), *pattern),
-        _ => return Err(ParseError::InvalidQuery("idoc-match takes an optional attribute and a pattern".into())),
+        _ => {
+            return Err(ParseError::InvalidQuery(
+                "idoc-match takes an optional attribute and a pattern".into(),
+            ));
+        }
     };
-    fn walk(p: &Edn, path: &mut Vec<PathSeg>, out: &mut Vec<(Vec<PathSeg>, ExprTerm)>, in_map: Option<&HashMap<String, Value>>) -> Result<(), ParseError> {
+    fn walk(
+        p: &Edn,
+        path: &mut Vec<PathSeg>,
+        out: &mut Vec<(Vec<PathSeg>, ExprTerm)>,
+        in_map: Option<&HashMap<String, Value>>,
+    ) -> Result<(), ParseError> {
         match p {
             Edn::Map(pairs) => {
                 for (k, v) in pairs {
@@ -480,7 +537,11 @@ fn parse_idoc_match(inner: &[Edn], items: &[Edn], in_map: Option<&HashMap<String
                         Edn::Keyword(k) => PathSeg::Key(k.trim_start_matches(':').to_owned()),
                         Edn::Str(s) => PathSeg::Key(s.clone()),
                         Edn::Int(i) => PathSeg::Index(*i as u32),
-                        _ => return Err(ParseError::InvalidQuery("idoc pattern keys must be keywords or strings".into())),
+                        _ => {
+                            return Err(ParseError::InvalidQuery(
+                                "idoc pattern keys must be keywords or strings".into(),
+                            ));
+                        }
                     };
                     path.push(seg);
                     walk(v, path, out, in_map)?;
@@ -505,23 +566,43 @@ fn parse_idoc_match(inner: &[Edn], items: &[Edn], in_map: Option<&HashMap<String
                     vars[i] = match c {
                         Edn::Symbol(s) if s == "_" => None,
                         Edn::Symbol(s) if s.starts_with('?') => Some(s.clone()),
-                        _ => return Err(ParseError::InvalidQuery("idoc-match output must be ?vars or _".into())),
+                        _ => {
+                            return Err(ParseError::InvalidQuery(
+                                "idoc-match output must be ?vars or _".into(),
+                            ));
+                        }
                     };
                 }
                 vars
             }
-            _ => return Err(ParseError::InvalidQuery("idoc-match output must be [[?e ?a ?v]]".into())),
+            _ => {
+                return Err(ParseError::InvalidQuery(
+                    "idoc-match output must be [[?e ?a ?v]]".into(),
+                ));
+            }
         },
-        _ => return Err(ParseError::InvalidQuery("idoc-match output must be [[?e ?a ?v]]".into())),
+        _ => {
+            return Err(ParseError::InvalidQuery(
+                "idoc-match output must be [[?e ?a ?v]]".into(),
+            ));
+        }
     };
     Ok(Clause::IdocMatch(attr, preds, out_vars))
 }
 
 /// Function-call clause: `(f args...)` with an optional output binding item.
-fn parse_fn_clause(inner: &[Edn], items: &[Edn], in_map: Option<&HashMap<String, Value>>) -> Result<Clause, ParseError> {
+fn parse_fn_clause(
+    inner: &[Edn],
+    items: &[Edn],
+    in_map: Option<&HashMap<String, Value>>,
+) -> Result<Clause, ParseError> {
     let name = match &inner[0] {
         Edn::Symbol(s) => s.clone(),
-        _ => return Err(ParseError::InvalidQuery("function name must be a symbol".into())),
+        _ => {
+            return Err(ParseError::InvalidQuery(
+                "function name must be a symbol".into(),
+            ));
+        }
     };
     // Names outside KNOWN_FNS may be user functions registered on the connection; they are resolved at evaluation.
     // Datalevin built-ins take the database as their first argument; the sole database is `$`.
@@ -542,14 +623,23 @@ fn parse_fn_clause(inner: &[Edn], items: &[Edn], in_map: Option<&HashMap<String,
                 .map(|v| match v {
                     Edn::Symbol(s) if s.starts_with('?') => Ok(Some(s.clone())),
                     Edn::Symbol(s) if s == "_" => Ok(None),
-                    _ => Err(ParseError::InvalidQuery("tuple binding must list ?vars or _".into())),
+                    _ => Err(ParseError::InvalidQuery(
+                        "tuple binding must list ?vars or _".into(),
+                    )),
                 })
                 .collect::<Result<Vec<_>, _>>()?,
         ),
-        Some(other) => return Err(ParseError::InvalidQuery(format!("invalid function output: {:?}", other))),
+        Some(other) => {
+            return Err(ParseError::InvalidQuery(format!(
+                "invalid function output: {:?}",
+                other
+            )));
+        }
     };
     if items.len() > 2 {
-        return Err(ParseError::InvalidQuery("function clause has too many elements".into()));
+        return Err(ParseError::InvalidQuery(
+            "function clause has too many elements".into(),
+        ));
     }
     Ok(Clause::Fn(name, args, out))
 }
@@ -561,10 +651,14 @@ fn join_vars(edn: &Edn) -> Result<Vec<String>, ParseError> {
             .iter()
             .map(|i| match i {
                 Edn::Symbol(s) if s.starts_with('?') => Ok(s.clone()),
-                _ => Err(ParseError::InvalidQuery("join variables must be ?vars".into())),
+                _ => Err(ParseError::InvalidQuery(
+                    "join variables must be ?vars".into(),
+                )),
             })
             .collect(),
-        _ => Err(ParseError::InvalidQuery("join variables must be a vector".into())),
+        _ => Err(ParseError::InvalidQuery(
+            "join variables must be a vector".into(),
+        )),
     }
 }
 
@@ -593,7 +687,12 @@ fn parse_in_binding(edn: &Edn) -> Result<Option<InBinding>, ParseError> {
             [Edn::Vec(row)] => InBinding::Rel(vars_of(row)?),
             other => InBinding::Tuple(vars_of(other)?),
         },
-        other => return Err(ParseError::InvalidQuery(format!("invalid :in binding: {:?}", other))),
+        other => {
+            return Err(ParseError::InvalidQuery(format!(
+                "invalid :in binding: {:?}",
+                other
+            )));
+        }
     }))
 }
 
@@ -618,12 +717,14 @@ fn parse_clause(edn: &Edn, in_map: Option<&HashMap<String, Value>>) -> Result<Cl
                             return Err(ParseError::InvalidQuery("invalid fulltext clause".into()));
                         }
                         let q_arg = match &inner[2] {
-                            Edn::Symbol(s) if s.starts_with('?') => match in_map.and_then(|m| m.get(s)) {
-                                Some(v) => FtsArg::Static(FtsQuery::Text(
-                                    v.as_str().unwrap_or_default().to_owned(),
-                                )),
-                                None => FtsArg::Var(s.clone()),
-                            },
+                            Edn::Symbol(s) if s.starts_with('?') => {
+                                match in_map.and_then(|m| m.get(s)) {
+                                    Some(v) => FtsArg::Static(FtsQuery::Text(
+                                        v.as_str().unwrap_or_default().to_owned(),
+                                    )),
+                                    None => FtsArg::Var(s.clone()),
+                                }
+                            }
                             other => FtsArg::Static(edn_to_fts(other)?),
                         };
                         let e_var = match &items[1] {
@@ -634,13 +735,21 @@ fn parse_clause(edn: &Edn, in_map: Option<&HashMap<String, Value>>) -> Result<Cl
                                     if let Some(Edn::Symbol(s)) = inner_v.first() {
                                         s.clone()
                                     } else {
-                                        return Err(ParseError::InvalidQuery("expected ?e in fulltext".into()));
+                                        return Err(ParseError::InvalidQuery(
+                                            "expected ?e in fulltext".into(),
+                                        ));
                                     }
                                 } else {
-                                    return Err(ParseError::InvalidQuery("expected [[?e ...]] in fulltext".into()));
+                                    return Err(ParseError::InvalidQuery(
+                                        "expected [[?e ...]] in fulltext".into(),
+                                    ));
                                 }
                             }
-                            _ => return Err(ParseError::InvalidQuery("invalid fulltext binding".into())),
+                            _ => {
+                                return Err(ParseError::InvalidQuery(
+                                    "invalid fulltext binding".into(),
+                                ));
+                            }
                         };
                         return Ok(Clause::Fulltext(q_arg, e_var));
                     }
@@ -667,10 +776,13 @@ fn parse_clause(edn: &Edn, in_map: Option<&HashMap<String, Value>>) -> Result<Cl
                     }
                     let lhs = edn_to_term(&inner[1], in_map)?;
                     let rhs = edn_to_term(&inner[2], in_map)?;
-                    if let (CmpOp::Like(esc) | CmpOp::NotLike(esc), ExprTerm::Val(Value::Str(pat))) = (cmp, &rhs)
+                    if let (CmpOp::Like(esc) | CmpOp::NotLike(esc), ExprTerm::Val(Value::Str(pat))) =
+                        (cmp, &rhs)
                         && !like_pattern_valid(pat, esc)
                     {
-                        return Err(ParseError::InvalidQuery(format!("invalid like pattern: {pat}")));
+                        return Err(ParseError::InvalidQuery(format!(
+                            "invalid like pattern: {pat}"
+                        )));
                     }
                     return Ok(Clause::Pred(cmp, lhs, rhs));
                 }
@@ -678,12 +790,18 @@ fn parse_clause(edn: &Edn, in_map: Option<&HashMap<String, Value>>) -> Result<Cl
 
             // Datom pattern: [e :attr v] or [e :attr]
             if items.len() < 2 || items.len() > 3 {
-                return Err(ParseError::InvalidQuery("datom pattern must have 2 or 3 elements".into()));
+                return Err(ParseError::InvalidQuery(
+                    "datom pattern must have 2 or 3 elements".into(),
+                ));
             }
             let e_term = edn_to_term(&items[0], in_map)?;
             let attr = match &items[1] {
                 Edn::Keyword(k) => k.clone(),
-                _ => return Err(ParseError::InvalidQuery("attribute must be a keyword".into())),
+                _ => {
+                    return Err(ParseError::InvalidQuery(
+                        "attribute must be a keyword".into(),
+                    ));
+                }
             };
             let v_term = if items.len() == 3 {
                 edn_to_term(&items[2], in_map)?
@@ -695,14 +813,19 @@ fn parse_clause(edn: &Edn, in_map: Option<&HashMap<String, Value>>) -> Result<Cl
         Edn::List(items) if !items.is_empty() => {
             let head = match &items[0] {
                 Edn::Symbol(s) => s.as_str(),
-                _ => return Err(ParseError::InvalidQuery("list clause must start with symbol".into())),
+                _ => {
+                    return Err(ParseError::InvalidQuery(
+                        "list clause must start with symbol".into(),
+                    ));
+                }
             };
             match head {
                 "or" => {
                     let mut branches = Vec::new();
                     for b in &items[1..] {
                         match b {
-                            Edn::List(sub) if matches!(sub.first(), Some(Edn::Symbol(s)) if s == "and") => {
+                            Edn::List(sub) if matches!(sub.first(), Some(Edn::Symbol(s)) if s == "and") =>
+                            {
                                 let mut cs = Vec::new();
                                 for c in &sub[1..] {
                                     cs.push(parse_clause(c, in_map)?);
@@ -717,12 +840,15 @@ fn parse_clause(edn: &Edn, in_map: Option<&HashMap<String, Value>>) -> Result<Cl
                 "or-join" => {
                     // (or-join [?vars...] branch1 branch2 ...)
                     if items.len() < 3 {
-                        return Err(ParseError::InvalidQuery("or-join requires join vars and branches".into()));
+                        return Err(ParseError::InvalidQuery(
+                            "or-join requires join vars and branches".into(),
+                        ));
                     }
                     let mut branches = Vec::new();
                     for b in &items[2..] {
                         match b {
-                            Edn::List(sub) if matches!(sub.first(), Some(Edn::Symbol(s)) if s == "and") => {
+                            Edn::List(sub) if matches!(sub.first(), Some(Edn::Symbol(s)) if s == "and") =>
+                            {
                                 let mut cs = Vec::new();
                                 for c in &sub[1..] {
                                     cs.push(parse_clause(c, in_map)?);
@@ -744,7 +870,9 @@ fn parse_clause(edn: &Edn, in_map: Option<&HashMap<String, Value>>) -> Result<Cl
                 "not-join" => {
                     // (not-join [?vars...] clause1 ...)
                     if items.len() < 3 {
-                        return Err(ParseError::InvalidQuery("not-join requires join vars and clauses".into()));
+                        return Err(ParseError::InvalidQuery(
+                            "not-join requires join vars and clauses".into(),
+                        ));
                     }
                     let mut cs = Vec::new();
                     for c in &items[2..] {
@@ -761,17 +889,26 @@ fn parse_clause(edn: &Edn, in_map: Option<&HashMap<String, Value>>) -> Result<Cl
                 }
             }
         }
-        other => Err(ParseError::InvalidQuery(format!("invalid clause: {:?}", other))),
+        other => Err(ParseError::InvalidQuery(format!(
+            "invalid clause: {:?}",
+            other
+        ))),
     }
 }
 
 fn parse_find_elem(edn: &Edn) -> Result<FindElem, ParseError> {
     match edn {
         Edn::Symbol(s) if s.starts_with('?') => Ok(FindElem::Var(s.clone())),
-        Edn::List(items) if items.len() == 3 && matches!(&items[0], Edn::Symbol(s) if s == "pull") => {
+        Edn::List(items)
+            if items.len() == 3 && matches!(&items[0], Edn::Symbol(s) if s == "pull") =>
+        {
             let var = match &items[1] {
                 Edn::Symbol(s) if s.starts_with('?') => s.clone(),
-                _ => return Err(ParseError::InvalidQuery("pull target must be a ?var".into())),
+                _ => {
+                    return Err(ParseError::InvalidQuery(
+                        "pull target must be a ?var".into(),
+                    ));
+                }
             };
             let attrs = match &items[2] {
                 Edn::Vec(v) => v
@@ -779,10 +916,16 @@ fn parse_find_elem(edn: &Edn) -> Result<FindElem, ParseError> {
                     .map(|e| match e {
                         Edn::Keyword(k) => Ok(k.clone()),
                         Edn::Symbol(s) if s == "*" => Ok("*".into()),
-                        _ => Err(ParseError::InvalidQuery("pull pattern expects keywords or *".into())),
+                        _ => Err(ParseError::InvalidQuery(
+                            "pull pattern expects keywords or *".into(),
+                        )),
                     })
                     .collect::<Result<Vec<_>, _>>()?,
-                _ => return Err(ParseError::InvalidQuery("pull pattern must be a vector".into())),
+                _ => {
+                    return Err(ParseError::InvalidQuery(
+                        "pull pattern must be a vector".into(),
+                    ));
+                }
             };
             Ok(FindElem::Pull(var, attrs))
         }
@@ -794,24 +937,40 @@ fn parse_find_elem(edn: &Edn) -> Result<FindElem, ParseError> {
                     "min" => AggOp::Min,
                     "max" => AggOp::Max,
                     "avg" => AggOp::Avg,
-                    _ => return Err(ParseError::InvalidQuery(format!("unknown aggregate: {}", s))),
+                    _ => {
+                        return Err(ParseError::InvalidQuery(format!(
+                            "unknown aggregate: {}",
+                            s
+                        )));
+                    }
                 },
                 _ => return Err(ParseError::InvalidQuery("invalid aggregate".into())),
             };
             let var = match &items[1] {
                 Edn::Symbol(s) if s.starts_with('?') => s.clone(),
-                _ => return Err(ParseError::InvalidQuery("aggregate argument must be a variable".into())),
+                _ => {
+                    return Err(ParseError::InvalidQuery(
+                        "aggregate argument must be a variable".into(),
+                    ));
+                }
             };
             Ok(FindElem::Agg(op, var))
         }
-        other => Err(ParseError::InvalidQuery(format!("invalid :find element: {:?}", other))),
+        other => Err(ParseError::InvalidQuery(format!(
+            "invalid :find element: {:?}",
+            other
+        ))),
     }
 }
 
 fn parse_order_by(edn: &Edn) -> Result<Vec<OrderSpec>, ParseError> {
     let items = match edn {
         Edn::Vec(v) => v,
-        _ => return Err(ParseError::InvalidQuery(":order-by must be a vector".into())),
+        _ => {
+            return Err(ParseError::InvalidQuery(
+                ":order-by must be a vector".into(),
+            ));
+        }
     };
     let mut specs = Vec::new();
     for item in items {
@@ -826,7 +985,11 @@ fn parse_order_by(edn: &Edn) -> Result<Vec<OrderSpec>, ParseError> {
                     Some(Edn::Keyword(k)) if k == ":desc" => true,
                     Some(Edn::Keyword(k)) if k == ":asc" => false,
                     None => false,
-                    _ => return Err(ParseError::InvalidQuery("invalid :order-by direction".into())),
+                    _ => {
+                        return Err(ParseError::InvalidQuery(
+                            "invalid :order-by direction".into(),
+                        ));
+                    }
                 };
                 specs.push(OrderSpec { key, desc });
             }
@@ -842,7 +1005,11 @@ fn parse_order_by(edn: &Edn) -> Result<Vec<OrderSpec>, ParseError> {
     Ok(specs)
 }
 
-fn parse_find_items(items: &[Edn], find: &mut Vec<FindElem>, find_spec: &mut FindSpec) -> Result<(), ParseError> {
+fn parse_find_items(
+    items: &[Edn],
+    find: &mut Vec<FindElem>,
+    find_spec: &mut FindSpec,
+) -> Result<(), ParseError> {
     if items.len() == 2 && items[1] == Edn::Symbol("...".into()) {
         *find_spec = FindSpec::Coll;
         find.push(parse_find_elem(&items[0])?);
@@ -897,7 +1064,16 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
                 if let Edn::Keyword(kw) = &items[i]
                     && matches!(
                         kw.as_str(),
-                        ":find" | ":in" | ":where" | ":order-by" | ":limit" | ":offset" | ":keys" | ":strs" | ":syms" | ":with"
+                        ":find"
+                            | ":in"
+                            | ":where"
+                            | ":order-by"
+                            | ":limit"
+                            | ":offset"
+                            | ":keys"
+                            | ":strs"
+                            | ":syms"
+                            | ":with"
                     )
                 {
                     section = match kw.as_str() {
@@ -928,7 +1104,9 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
                         {
                             with_vars.push(s.clone());
                         } else {
-                            return Err(ParseError::InvalidQuery(":with expects ?variables".into()));
+                            return Err(ParseError::InvalidQuery(
+                                ":with expects ?variables".into(),
+                            ));
                         }
                     }
                     "order-by" => order_by = parse_order_by(&items[i])?,
@@ -938,7 +1116,9 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
                         {
                             limit = Some(n);
                         } else {
-                            return Err(ParseError::InvalidQuery(":limit expects a non-negative integer".into()));
+                            return Err(ParseError::InvalidQuery(
+                                ":limit expects a non-negative integer".into(),
+                            ));
                         }
                     }
                     "offset" => {
@@ -947,17 +1127,25 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
                         {
                             offset = Some(n);
                         } else {
-                            return Err(ParseError::InvalidQuery(":offset expects a non-negative integer".into()));
+                            return Err(ParseError::InvalidQuery(
+                                ":offset expects a non-negative integer".into(),
+                            ));
                         }
                     }
                     "keys" => {
                         if let Edn::Symbol(s) = &items[i] {
                             return_keys.get_or_insert_with(Vec::new).push(s.clone());
                         } else {
-                            return Err(ParseError::InvalidQuery(":keys/:strs/:syms expects symbols".into()));
+                            return Err(ParseError::InvalidQuery(
+                                ":keys/:strs/:syms expects symbols".into(),
+                            ));
                         }
                     }
-                    _ => return Err(ParseError::InvalidQuery("unexpected token before :find".into())),
+                    _ => {
+                        return Err(ParseError::InvalidQuery(
+                            "unexpected token before :find".into(),
+                        ));
+                    }
                 }
                 i += 1;
             }
@@ -967,7 +1155,11 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
             for (k, v) in pairs {
                 let kw = match k {
                     Edn::Keyword(s) => s,
-                    _ => return Err(ParseError::InvalidQuery("map query keys must be keywords".into())),
+                    _ => {
+                        return Err(ParseError::InvalidQuery(
+                            "map query keys must be keywords".into(),
+                        ));
+                    }
                 };
                 match kw.as_str() {
                     ":find" => match v {
@@ -986,7 +1178,9 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
                     },
                     ":where" => match v {
                         Edn::Vec(items) => where_edns = items,
-                        _ => return Err(ParseError::InvalidQuery(":where must be a vector".into())),
+                        _ => {
+                            return Err(ParseError::InvalidQuery(":where must be a vector".into()));
+                        }
                     },
                     ":order-by" => order_by = parse_order_by(&v)?,
                     ":with" => match v {
@@ -994,7 +1188,11 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
                             for item in items {
                                 match item {
                                     Edn::Symbol(s) if s.starts_with('?') => with_vars.push(s),
-                                    _ => return Err(ParseError::InvalidQuery(":with expects ?variables".into())),
+                                    _ => {
+                                        return Err(ParseError::InvalidQuery(
+                                            ":with expects ?variables".into(),
+                                        ));
+                                    }
                                 }
                             }
                         }
@@ -1002,21 +1200,35 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
                     },
                     ":limit" => match v {
                         Edn::Int(n) if n >= 0 => limit = Some(n),
-                        Edn::Vec(items) if matches!(items.first(), Some(Edn::Int(n)) if *n >= 0) && items.len() == 1 => {
+                        Edn::Vec(items)
+                            if matches!(items.first(), Some(Edn::Int(n)) if *n >= 0)
+                                && items.len() == 1 =>
+                        {
                             if let Edn::Int(n) = items[0] {
                                 limit = Some(n);
                             }
                         }
-                        _ => return Err(ParseError::InvalidQuery(":limit expects a non-negative integer".into())),
+                        _ => {
+                            return Err(ParseError::InvalidQuery(
+                                ":limit expects a non-negative integer".into(),
+                            ));
+                        }
                     },
                     ":offset" => match v {
                         Edn::Int(n) if n >= 0 => offset = Some(n),
-                        Edn::Vec(items) if matches!(items.first(), Some(Edn::Int(n)) if *n >= 0) && items.len() == 1 => {
+                        Edn::Vec(items)
+                            if matches!(items.first(), Some(Edn::Int(n)) if *n >= 0)
+                                && items.len() == 1 =>
+                        {
                             if let Edn::Int(n) = items[0] {
                                 offset = Some(n);
                             }
                         }
-                        _ => return Err(ParseError::InvalidQuery(":offset expects a non-negative integer".into())),
+                        _ => {
+                            return Err(ParseError::InvalidQuery(
+                                ":offset expects a non-negative integer".into(),
+                            ));
+                        }
                     },
                     ":keys" | ":strs" | ":syms" => match v {
                         Edn::Vec(items) => {
@@ -1024,25 +1236,43 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
                             for item in items {
                                 match item {
                                     Edn::Symbol(s) => ks.push(s),
-                                    _ => return Err(ParseError::InvalidQuery(":keys/:strs/:syms expects symbols".into())),
+                                    _ => {
+                                        return Err(ParseError::InvalidQuery(
+                                            ":keys/:strs/:syms expects symbols".into(),
+                                        ));
+                                    }
                                 }
                             }
                             return_keys = Some(ks);
                         }
-                        _ => return Err(ParseError::InvalidQuery(":keys/:strs/:syms must be a vector".into())),
+                        _ => {
+                            return Err(ParseError::InvalidQuery(
+                                ":keys/:strs/:syms must be a vector".into(),
+                            ));
+                        }
                     },
-                    other => return Err(ParseError::InvalidQuery(format!("unknown query key: {other}"))),
+                    other => {
+                        return Err(ParseError::InvalidQuery(format!(
+                            "unknown query key: {other}"
+                        )));
+                    }
                 }
             }
         }
-        _ => return Err(ParseError::InvalidQuery("query must be a vector or map".into())),
+        _ => {
+            return Err(ParseError::InvalidQuery(
+                "query must be a vector or map".into(),
+            ));
+        }
     }
 
     if find.is_empty() {
         return Err(ParseError::InvalidQuery("missing :find clause".into()));
     }
     if find.iter().any(|e| matches!(e, FindElem::Pull(..))) && find.len() > 1 {
-        return Err(ParseError::InvalidQuery("pull in :find cannot be combined with other find elements".into()));
+        return Err(ParseError::InvalidQuery(
+            "pull in :find cannot be combined with other find elements".into(),
+        ));
     }
     if let Some(ref ks) = return_keys
         && ks.len() != find.len()
@@ -1117,7 +1347,11 @@ pub fn parse_rules(input: &str) -> Result<Vec<RuleDef>, ParseError> {
     for rv in rule_vecs {
         let items = match rv {
             Edn::Vec(v) if !v.is_empty() => v,
-            _ => return Err(ParseError::InvalidQuery("each rule must be a non-empty vector".into())),
+            _ => {
+                return Err(ParseError::InvalidQuery(
+                    "each rule must be a non-empty vector".into(),
+                ));
+            }
         };
         let head = match &items[0] {
             Edn::List(l) if !l.is_empty() => l,
@@ -1125,13 +1359,21 @@ pub fn parse_rules(input: &str) -> Result<Vec<RuleDef>, ParseError> {
         };
         let name = match &head[0] {
             Edn::Symbol(s) => s.clone(),
-            _ => return Err(ParseError::InvalidQuery("rule name must be a symbol".into())),
+            _ => {
+                return Err(ParseError::InvalidQuery(
+                    "rule name must be a symbol".into(),
+                ));
+            }
         };
         let mut params = Vec::new();
         for p in &head[1..] {
             match p {
                 Edn::Symbol(s) if s.starts_with('?') => params.push(s.clone()),
-                _ => return Err(ParseError::InvalidQuery("rule parameters must be ?vars".into())),
+                _ => {
+                    return Err(ParseError::InvalidQuery(
+                        "rule parameters must be ?vars".into(),
+                    ));
+                }
             }
         }
         let mut body = Vec::new();

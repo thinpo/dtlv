@@ -35,7 +35,10 @@ fn sqlite_backend_full_datalog_fts_vector_and_reopen() {
                     vec![
                         (":sec/id".into(), TxVal::Val(Value::Str("SEC-1".into()))),
                         (":sec/ticker".into(), TxVal::Val(Value::Str("AAPL".into()))),
-                        (":sec/name".into(), TxVal::Val(Value::Str("Apple Inc.".into()))),
+                        (
+                            ":sec/name".into(),
+                            TxVal::Val(Value::Str("Apple Inc.".into())),
+                        ),
                         (":sec/price".into(), TxVal::Val(Value::F64(185.0))),
                         (":sec/venue".into(), TxVal::TempRef("v1".into())),
                     ],
@@ -45,7 +48,10 @@ fn sqlite_backend_full_datalog_fts_vector_and_reopen() {
                     vec![
                         (":sec/id".into(), TxVal::Val(Value::Str("SEC-2".into()))),
                         (":sec/ticker".into(), TxVal::Val(Value::Str("SUB1".into()))),
-                        (":sec/name".into(), TxVal::Val(Value::Str("Apple Subsidiary".into()))),
+                        (
+                            ":sec/name".into(),
+                            TxVal::Val(Value::Str("Apple Subsidiary".into())),
+                        ),
                         (":sec/price".into(), TxVal::Val(Value::F64(42.0))),
                         (":sec/parent".into(), TxVal::TempRef("s1".into())),
                     ],
@@ -62,11 +68,16 @@ fn sqlite_backend_full_datalog_fts_vector_and_reopen() {
     let rtxn = conn2.read_txn().unwrap();
 
     assert_eq!(
-        conn2.entid(&rtxn, ":sec/ticker", &Value::Str("AAPL".into())).unwrap(),
+        conn2
+            .entid(&rtxn, ":sec/ticker", &Value::Str("AAPL".into()))
+            .unwrap(),
         Some(sec1_eid)
     );
     assert_eq!(
-        conn2.index_range(&rtxn, ":sec/price", &Value::F64(40.0), &Value::F64(200.0)).unwrap().len(),
+        conn2
+            .index_range(&rtxn, ":sec/price", &Value::F64(40.0), &Value::F64(200.0))
+            .unwrap()
+            .len(),
         2
     );
 
@@ -138,12 +149,20 @@ fn lmdb_to_sqlite_snapshot_and_restore() {
     let restored = Conn::load_from_sqlite(&lmdb_dst, &sqlite_snap, schema()).unwrap();
     let rtxn = restored.read_txn().unwrap();
     assert_eq!(
-        restored.entid(&rtxn, ":sec/ticker", &Value::Str("NVDA".into())).unwrap(),
+        restored
+            .entid(&rtxn, ":sec/ticker", &Value::Str("NVDA".into()))
+            .unwrap(),
         Some(eid1)
     );
     assert!(!restored.datoms(&rtxn, IndexKind::Eavt).unwrap().is_empty());
-    assert_eq!(restored.fulltext_search(&rtxn, "nvidia", 5).unwrap().len(), 1);
-    assert_eq!(restored.search_vec(&rtxn, &[0.0, 1.0, 0.0], 1).unwrap()[0].0, eid1);
+    assert_eq!(
+        restored.fulltext_search(&rtxn, "nvidia", 5).unwrap().len(),
+        1
+    );
+    assert_eq!(
+        restored.search_vec(&rtxn, &[0.0, 1.0, 0.0], 1).unwrap()[0].0,
+        eid1
+    );
 }
 
 #[test]
@@ -173,11 +192,16 @@ fn redb_persistence_and_mem_ephemeral_backends() {
     let conn2 = Conn::open_redb(&redb_path, schema()).unwrap();
     let rtxn2 = conn2.read_txn().unwrap();
     assert_eq!(
-        conn2.entid(&rtxn2, ":sec/ticker", &Value::Str("TSLA".into())).unwrap(),
+        conn2
+            .entid(&rtxn2, ":sec/ticker", &Value::Str("TSLA".into()))
+            .unwrap(),
         Some(eid1)
     );
     assert_eq!(conn2.fulltext_search(&rtxn2, "tesla", 5).unwrap().len(), 1);
-    assert_eq!(conn2.search_vec(&rtxn2, &[0.5, 0.5, 0.0], 1).unwrap()[0].0, eid1);
+    assert_eq!(
+        conn2.search_vec(&rtxn2, &[0.5, 0.5, 0.0], 1).unwrap()[0].0,
+        eid1
+    );
 
     // Ephemeral in-memory BTreeMap backend
     let mem = Conn::open_mem(schema()).unwrap();

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use dtlv_codec::{decode_value, EntityId, Value};
+use dtlv_codec::{EntityId, Value, decode_value};
 use dtlv_kv::ReadTxn;
 
 use crate::{Cardinality, Conn, DatalogError};
@@ -29,7 +29,11 @@ pub struct PreparedPull<'conn> {
 }
 
 impl<'conn> PreparedPull<'conn> {
-    pub fn execute(&self, rtxn: &ReadTxn<'_>, eid: EntityId) -> Result<BTreeMap<String, PullValue>, DatalogError> {
+    pub fn execute(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        eid: EntityId,
+    ) -> Result<BTreeMap<String, PullValue>, DatalogError> {
         self.conn.pull_pattern(rtxn, eid, &self.selectors)
     }
 
@@ -94,7 +98,9 @@ impl Conn {
                         grouped.entry(aid).or_default().push(val);
                     }
                     for (aid, mut vals) in grouped {
-                        if let (Some(name), Some(spec)) = (self.aid_names.get(&aid), self.attrs.get(&aid)) {
+                        if let (Some(name), Some(spec)) =
+                            (self.aid_names.get(&aid), self.attrs.get(&aid))
+                        {
                             if spec.cardinality == Cardinality::Many {
                                 out.insert(name.clone(), PullValue::Many(vals));
                             } else if let Some(v) = vals.pop() {
@@ -111,7 +117,10 @@ impl Conn {
                         if spec.cardinality == Cardinality::Many {
                             out.insert(name.clone(), PullValue::Many(vals));
                         } else {
-                            out.insert(name.clone(), PullValue::Single(vals.into_iter().next().unwrap()));
+                            out.insert(
+                                name.clone(),
+                                PullValue::Single(vals.into_iter().next().unwrap()),
+                            );
                         }
                     }
                 }
@@ -129,7 +138,10 @@ impl Conn {
                         }
                     }
                     if !refs.is_empty() {
-                        out.insert(format!(":_{}", attr_name.trim_start_matches(':')), PullValue::Many(refs));
+                        out.insert(
+                            format!(":_{}", attr_name.trim_start_matches(':')),
+                            PullValue::Many(refs),
+                        );
                     }
                 }
                 PullSelector::Nested(name, sub) => {
@@ -146,7 +158,10 @@ impl Conn {
                         if spec.cardinality == Cardinality::Many {
                             out.insert(name.clone(), PullValue::ManyMaps(maps));
                         } else {
-                            out.insert(name.clone(), PullValue::Map(maps.into_iter().next().unwrap()));
+                            out.insert(
+                                name.clone(),
+                                PullValue::Map(maps.into_iter().next().unwrap()),
+                            );
                         }
                     }
                 }

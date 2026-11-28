@@ -10,11 +10,11 @@
 
 use std::collections::BTreeSet;
 
-use dtlv_codec::{encode_escaped_bytes, AttrId, EntityId, Value};
+use dtlv_codec::{AttrId, EntityId, Value, encode_escaped_bytes};
 use dtlv_kv::{ReadTxn, WriteTxn};
 use serde_json::Value as Json;
 
-use crate::parser::{parse_edn, Edn};
+use crate::parser::{Edn, parse_edn};
 use crate::{Conn, DatalogError};
 
 const JOB_PUT: u8 = 0;
@@ -40,9 +40,12 @@ pub const JSON_NULL: &str = ":json/null";
 /// Parses JSON text and returns the stored form: canonical JSON in a `Value::Doc`.
 /// The root must be an object or an array.
 pub fn idoc_value(text: &str) -> Result<Value, DatalogError> {
-    let doc: Json = serde_json::from_str(text).map_err(|e| DatalogError::Type(format!("invalid idoc JSON: {e}")))?;
+    let doc: Json = serde_json::from_str(text)
+        .map_err(|e| DatalogError::Type(format!("invalid idoc JSON: {e}")))?;
     if !(doc.is_object() || doc.is_array()) {
-        return Err(DatalogError::Type("idoc root must be an object or an array".into()));
+        return Err(DatalogError::Type(
+            "idoc root must be an object or an array".into(),
+        ));
     }
     let canonical = serde_json::to_string(&doc).map_err(|e| DatalogError::Type(e.to_string()))?;
     Ok(Value::Doc(canonical))
@@ -93,7 +96,6 @@ fn encode_path(segs: &[Seg]) -> Vec<u8> {
                 out.push(0x02);
                 out.extend_from_slice(&i.to_be_bytes());
             }
-
         }
     }
     out
@@ -114,7 +116,11 @@ fn path_forms(segs: &[Seg]) -> Vec<Vec<Seg>> {
         .collect();
     if positions.len() > MAX_INDEXED_ARRAY_LEVELS {
         let all_kept = segs.to_vec();
-        let all_dropped: Vec<Seg> = segs.iter().filter(|s| !matches!(s, Seg::Idx(_))).cloned().collect();
+        let all_dropped: Vec<Seg> = segs
+            .iter()
+            .filter(|s| !matches!(s, Seg::Idx(_)))
+            .cloned()
+            .collect();
         return vec![all_kept, all_dropped];
     }
     (0..1usize << positions.len())
@@ -157,7 +163,10 @@ fn selector_matches(sel: &[PathSeg], leaf: &[Seg]) -> bool {
     let leaf: Vec<Seg> = if has_index {
         leaf.to_vec()
     } else {
-        leaf.iter().filter(|s| !matches!(s, Seg::Idx(_))).cloned().collect()
+        leaf.iter()
+            .filter(|s| !matches!(s, Seg::Idx(_)))
+            .cloned()
+            .collect()
     };
     sel.len() <= leaf.len()
         && sel.iter().zip(&leaf).all(|(p, l)| match (p, l) {
@@ -190,7 +199,11 @@ pub fn idoc_get(doc_text: &str, path: &[PathSeg]) -> Option<Json> {
 /// Converts a JSON object pattern such as `{"profile": {"age": 30}}` into conjunctive leaf predicates.
 /// Arrays are not allowed in patterns; use explicit `PathSeg::Index` predicates for positions.
 pub fn pattern_predicates(pattern: &Json) -> Result<Vec<(Vec<PathSeg>, Value)>, DatalogError> {
-    fn walk(p: &Json, path: &mut Vec<PathSeg>, out: &mut Vec<(Vec<PathSeg>, Value)>) -> Result<(), DatalogError> {
+    fn walk(
+        p: &Json,
+        path: &mut Vec<PathSeg>,
+        out: &mut Vec<(Vec<PathSeg>, Value)>,
+    ) -> Result<(), DatalogError> {
         match p {
             Json::Object(m) => {
                 for (k, v) in m {
@@ -200,7 +213,9 @@ pub fn pattern_predicates(pattern: &Json) -> Result<Vec<(Vec<PathSeg>, Value)>, 
                 }
                 Ok(())
             }
-            Json::Array(_) => Err(DatalogError::Type("idoc patterns cannot contain arrays".into())),
+            Json::Array(_) => Err(DatalogError::Type(
+                "idoc patterns cannot contain arrays".into(),
+            )),
             scalar => {
                 out.push((path.clone(), scalar_value(scalar)));
                 Ok(())
@@ -226,13 +241,21 @@ fn to_segs(path: &[PathSeg]) -> Vec<Seg> {
 
 impl Conn {
     /// Index keys for every leaf of `doc_text` under attribute `aid`.
-    fn idoc_keys(&self, aid: AttrId, eid: EntityId, doc_text: &str) -> Result<Vec<Vec<u8>>, DatalogError> {
-        let doc: Json = serde_json::from_str(doc_text).map_err(|e| DatalogError::Type(e.to_string()))?;
+    fn idoc_keys(
+        &self,
+        aid: AttrId,
+        eid: EntityId,
+        doc_text: &str,
+    ) -> Result<Vec<Vec<u8>>, DatalogError> {
+        let doc: Json =
+            serde_json::from_str(doc_text).map_err(|e| DatalogError::Type(e.to_string()))?;
         let mut leaves = Vec::new();
         collect_leaves(&doc, &mut Vec::new(), &mut leaves);
         let spec = self.attrs.get(&aid);
         // An attribute's own selectors win; otherwise its named domain's apply.
-        let domain = spec.and_then(|s| s.idoc_domain.as_deref()).and_then(|d| self.idoc_domains.get(d));
+        let domain = spec
+            .and_then(|s| s.idoc_domain.as_deref())
+            .and_then(|d| self.idoc_domains.get(d));
         let (indexed, excluded): (Option<&[Vec<PathSeg>]>, &[Vec<PathSeg>]) = match spec {
             Some(s) if s.indexed_paths.is_some() || !s.excluded_paths.is_empty() => {
                 (s.indexed_paths.as_deref(), s.excluded_paths.as_slice())
@@ -244,7 +267,8 @@ impl Conn {
         };
         let mut keys = Vec::new();
         for (segs, val) in &leaves {
-            let in_scope = indexed.is_none_or(|sels| sels.iter().any(|sel| selector_matches(sel, segs)));
+            let in_scope =
+                indexed.is_none_or(|sels| sels.iter().any(|sel| selector_matches(sel, segs)));
             if !in_scope || excluded.iter().any(|sel| selector_matches(sel, segs)) {
                 continue;
             }
@@ -304,7 +328,8 @@ impl Conn {
         val.push(op);
         val.extend_from_slice(doc_text.as_bytes());
         self.idoc_jobs.put(wtxn, &seq.to_be_bytes(), &val)?;
-        self.meta.put(wtxn, IDOC_JOB_SEQ_KEY, &(seq + 1).to_be_bytes())?;
+        self.meta
+            .put(wtxn, IDOC_JOB_SEQ_KEY, &(seq + 1).to_be_bytes())?;
         Ok(())
     }
 
@@ -328,7 +353,8 @@ impl Conn {
             let aid = u32::from_be_bytes(val[0..4].try_into().unwrap());
             let eid = u64::from_be_bytes(val[4..12].try_into().unwrap());
             let op = val[12];
-            let text = std::str::from_utf8(&val[13..]).map_err(|e| DatalogError::Type(e.to_string()))?;
+            let text =
+                std::str::from_utf8(&val[13..]).map_err(|e| DatalogError::Type(e.to_string()))?;
             match op {
                 JOB_PUT => self.idoc_put_now(&mut wtxn, aid, eid, text)?,
                 _ => self.idoc_del_now(&mut wtxn, aid, eid, text)?,
@@ -377,7 +403,9 @@ impl Conn {
             Some(name) => {
                 let aid = self.attr_id(name)?;
                 if !self.attrs.get(&aid).is_some_and(|s| s.idoc) {
-                    return Err(DatalogError::Type(format!("{name} is not an idoc attribute")));
+                    return Err(DatalogError::Type(format!(
+                        "{name} is not an idoc attribute"
+                    )));
                 }
                 vec![(aid, name.to_owned())]
             }
@@ -446,10 +474,12 @@ fn navigate<'a>(root: &'a mut Json, path: &[PathSeg]) -> Result<&'a mut Json, Da
     let mut cur = root;
     for seg in path {
         cur = match (seg, cur) {
-            (PathSeg::Key(k), Json::Object(m)) => m.get_mut(k).ok_or_else(|| patch_err(format!("no key {k}")))?,
-            (PathSeg::Index(i), Json::Array(a)) => {
-                a.get_mut(*i as usize).ok_or_else(|| patch_err(format!("no index {i}")))?
-            }
+            (PathSeg::Key(k), Json::Object(m)) => m
+                .get_mut(k)
+                .ok_or_else(|| patch_err(format!("no key {k}")))?,
+            (PathSeg::Index(i), Json::Array(a)) => a
+                .get_mut(*i as usize)
+                .ok_or_else(|| patch_err(format!("no index {i}")))?,
             _ => return Err(patch_err("path does not match the document shape")),
         };
     }
@@ -466,7 +496,9 @@ fn apply_op(doc: &mut Json, op: &PatchOp) -> Result<(), DatalogError> {
                     (PathSeg::Key(k), Json::Object(m)) => {
                         m.insert(k.clone(), v.clone());
                     }
-                    (PathSeg::Index(i), Json::Array(a)) if (*i as usize) < a.len() => a[*i as usize] = v.clone(),
+                    (PathSeg::Index(i), Json::Array(a)) if (*i as usize) < a.len() => {
+                        a[*i as usize] = v.clone()
+                    }
                     _ => return Err(patch_err("set target does not exist")),
                 }
             }
@@ -513,10 +545,18 @@ fn apply_op(doc: &mut Json, op: &PatchOp) -> Result<(), DatalogError> {
             _ => return Err(patch_err("dissoc target is not a map")),
         },
         PatchOp::Inc(path, n) | PatchOp::Dec(path, n) => {
-            let delta = if matches!(op, PatchOp::Inc(..)) { *n } else { n.checked_neg().ok_or_else(|| patch_err("overflow"))? };
+            let delta = if matches!(op, PatchOp::Inc(..)) {
+                *n
+            } else {
+                n.checked_neg().ok_or_else(|| patch_err("overflow"))?
+            };
             let target = navigate(doc, path)?;
-            let cur = target.as_i64().ok_or_else(|| patch_err("inc/dec target is not an integer"))?;
-            let next = cur.checked_add(delta).ok_or_else(|| patch_err("integer overflow"))?;
+            let cur = target
+                .as_i64()
+                .ok_or_else(|| patch_err("inc/dec target is not an integer"))?;
+            let next = cur
+                .checked_add(delta)
+                .ok_or_else(|| patch_err("integer overflow"))?;
             *target = Json::from(next);
         }
     }
@@ -531,7 +571,9 @@ pub fn apply_patch(doc_text: &str, ops: &[PatchOp]) -> Result<String, DatalogErr
         apply_op(&mut doc, op)?;
     }
     if !(doc.is_object() || doc.is_array()) {
-        return Err(patch_err("the document root must stay an object or an array"));
+        return Err(patch_err(
+            "the document root must stay an object or an array",
+        ));
     }
     serde_json::to_string(&doc).map_err(|e| patch_err(e.to_string()))
 }
@@ -555,21 +597,29 @@ pub fn idoc_value_edn(text: &str) -> Result<Value, DatalogError> {
                     let key = match k {
                         Edn::Keyword(k) => k.trim_start_matches(':').to_owned(),
                         Edn::Str(s) => s.clone(),
-                        _ => return Err(DatalogError::Type("idoc map keys must be keywords or strings".into())),
+                        _ => {
+                            return Err(DatalogError::Type(
+                                "idoc map keys must be keywords or strings".into(),
+                            ));
+                        }
                     };
                     m.insert(key, convert(v)?);
                 }
                 Json::Object(m)
             }
             Edn::Keyword(_) | Edn::Symbol(_) => {
-                return Err(DatalogError::Type("idoc EDN values cannot be keywords or symbols".into()))
+                return Err(DatalogError::Type(
+                    "idoc EDN values cannot be keywords or symbols".into(),
+                ));
             }
             Edn::List(_) => return Err(DatalogError::Type("idoc does not allow lists".into())),
         })
     }
     let edn = parse_edn(text).map_err(|e| DatalogError::Type(format!("invalid idoc EDN: {e}")))?;
     if !matches!(edn, Edn::Map(_) | Edn::Vec(_)) {
-        return Err(DatalogError::Type("idoc root must be a map or a vector".into()));
+        return Err(DatalogError::Type(
+            "idoc root must be a map or a vector".into(),
+        ));
     }
     let json = convert(&edn)?;
     let canonical = serde_json::to_string(&json).map_err(|e| DatalogError::Type(e.to_string()))?;
@@ -607,7 +657,9 @@ pub fn normalize_header(title: &str) -> Result<String, DatalogError> {
     }
     let result = collapsed.trim_matches('-').to_owned();
     if result.is_empty() {
-        return Err(DatalogError::Type(format!("Markdown header normalizes to an empty key: {title}")));
+        return Err(DatalogError::Type(format!(
+            "Markdown header normalizes to an empty key: {title}"
+        )));
     }
     Ok(result)
 }
@@ -616,7 +668,10 @@ pub fn normalize_header(title: &str) -> Result<String, DatalogError> {
 fn atx_header(line: &str) -> Option<(usize, &str)> {
     let hashes = line.chars().take_while(|c| *c == '#').count();
     if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
-        Some((hashes, line[hashes..].trim().trim_end_matches('#').trim_end()))
+        Some((
+            hashes,
+            line[hashes..].trim().trim_end_matches('#').trim_end(),
+        ))
     } else {
         None
     }
@@ -632,19 +687,27 @@ pub fn idoc_value_markdown(text: &str) -> Result<Value, DatalogError> {
     fn ensure_map<'a>(root: &'a mut Json, path: &[String]) -> Result<&'a mut Json, DatalogError> {
         let mut cur = root;
         for key in path {
-            let obj = cur
-                .as_object_mut()
-                .ok_or_else(|| DatalogError::Type("Markdown header has both content and subheaders".into()))?;
-            cur = obj.entry(key.clone()).or_insert_with(|| Json::Object(serde_json::Map::new()));
+            let obj = cur.as_object_mut().ok_or_else(|| {
+                DatalogError::Type("Markdown header has both content and subheaders".into())
+            })?;
+            cur = obj
+                .entry(key.clone())
+                .or_insert_with(|| Json::Object(serde_json::Map::new()));
         }
         Ok(cur)
     }
-    fn flush(root: &mut Json, path: &[String], lines: &mut Vec<String>) -> Result<(), DatalogError> {
+    fn flush(
+        root: &mut Json,
+        path: &[String],
+        lines: &mut Vec<String>,
+    ) -> Result<(), DatalogError> {
         let content = lines.join("\n");
         lines.clear();
         if path.is_empty() {
             if !content.trim().is_empty() {
-                return Err(DatalogError::Type("Markdown content appears before any header".into()));
+                return Err(DatalogError::Type(
+                    "Markdown content appears before any header".into(),
+                ));
             }
             return Ok(());
         }
@@ -652,11 +715,13 @@ pub fn idoc_value_markdown(text: &str) -> Result<Value, DatalogError> {
             return Ok(());
         }
         let (last, parent) = path.split_last().expect("non-empty path");
-        let parent_map = ensure_map(root, parent)?
-            .as_object_mut()
-            .ok_or_else(|| DatalogError::Type("Markdown header has both content and subheaders".into()))?;
+        let parent_map = ensure_map(root, parent)?.as_object_mut().ok_or_else(|| {
+            DatalogError::Type("Markdown header has both content and subheaders".into())
+        })?;
         if parent_map.get(last).is_some_and(|v| v.is_object()) {
-            return Err(DatalogError::Type("Markdown header has both content and subheaders".into()));
+            return Err(DatalogError::Type(
+                "Markdown header has both content and subheaders".into(),
+            ));
         }
         parent_map.insert(last.clone(), Json::String(content));
         Ok(())
@@ -675,17 +740,21 @@ pub fn idoc_value_markdown(text: &str) -> Result<Value, DatalogError> {
             }
             let key = normalize_header(title)?;
             let parent = ensure_map(&mut root, &path)?;
-            let parent_map = parent
-                .as_object_mut()
-                .ok_or_else(|| DatalogError::Type("Markdown header has both content and subheaders".into()))?;
+            let parent_map = parent.as_object_mut().ok_or_else(|| {
+                DatalogError::Type("Markdown header has both content and subheaders".into())
+            })?;
             if parent_map.contains_key(&key) {
-                return Err(DatalogError::Type(format!("Markdown header collision after normalization: {title}")));
+                return Err(DatalogError::Type(format!(
+                    "Markdown header collision after normalization: {title}"
+                )));
             }
             path.push(key);
             levels.push(level);
         } else if !raw.trim().is_empty() {
             if path.is_empty() {
-                return Err(DatalogError::Type("Markdown content appears before any header".into()));
+                return Err(DatalogError::Type(
+                    "Markdown content appears before any header".into(),
+                ));
             }
             lines.push(raw.trim().to_owned());
         }

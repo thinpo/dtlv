@@ -3,8 +3,9 @@ use std::io::Write;
 use dtlv_codec::Value;
 use dtlv_datalog::parser::{parse_edn, parse_iso8601_utc_ms};
 use dtlv_datalog::{
-    idoc_get, idoc_value, idoc_value_edn, idoc_value_markdown, like_match, read_wal_records, AttrSpec, Conn,
-    DatalogError, Durability, EntityRef, PatchOp, PathSeg, QueryInput, QueryResult, TxItem, TxVal,
+    AttrSpec, Conn, DatalogError, Durability, EntityRef, PatchOp, PathSeg, QueryInput, QueryResult,
+    TxItem, TxVal, idoc_get, idoc_value, idoc_value_edn, idoc_value_markdown, like_match,
+    read_wal_records,
 };
 use tempfile::tempdir;
 
@@ -36,17 +37,39 @@ fn empty_db_and_slice_bounds_return_empty_shapes() {
     let conn = Conn::open_mem(vec![AttrSpec::new(":a/x").indexed()]).unwrap();
     let rtxn = conn.read_txn().unwrap();
 
-    assert_eq!(conn.q_str(&rtxn, "[:find ?e :where [?e :a/x ?v]]", &[]).unwrap(), QueryResult::Rel(vec![]));
-    assert_eq!(conn.q_str(&rtxn, "[:find ?e . :where [?e :a/x ?v]]", &[]).unwrap(), QueryResult::Scalar(None));
-    assert_eq!(conn.q_str(&rtxn, "[:find [?e ...] :where [?e :a/x ?v]]", &[]).unwrap(), QueryResult::Coll(vec![]));
-    assert_eq!(conn.q_str(&rtxn, "[:find [?e ?v] :where [?e :a/x ?v]]", &[]).unwrap(), QueryResult::Tuple(None));
-    assert_eq!(conn.q_str(&rtxn, "[:find (count ?e) :where [?e :a/x ?v]]", &[]).unwrap(), QueryResult::Rel(vec![]));
     assert_eq!(
-        conn.q_str(&rtxn, "{:find [?e] :where [[?e :a/x ?v]] :limit 0}", &[]).unwrap(),
+        conn.q_str(&rtxn, "[:find ?e :where [?e :a/x ?v]]", &[])
+            .unwrap(),
         QueryResult::Rel(vec![])
     );
     assert_eq!(
-        conn.q_str(&rtxn, "{:find [?e] :where [[?e :a/x ?v]] :offset 10}", &[]).unwrap(),
+        conn.q_str(&rtxn, "[:find ?e . :where [?e :a/x ?v]]", &[])
+            .unwrap(),
+        QueryResult::Scalar(None)
+    );
+    assert_eq!(
+        conn.q_str(&rtxn, "[:find [?e ...] :where [?e :a/x ?v]]", &[])
+            .unwrap(),
+        QueryResult::Coll(vec![])
+    );
+    assert_eq!(
+        conn.q_str(&rtxn, "[:find [?e ?v] :where [?e :a/x ?v]]", &[])
+            .unwrap(),
+        QueryResult::Tuple(None)
+    );
+    assert_eq!(
+        conn.q_str(&rtxn, "[:find (count ?e) :where [?e :a/x ?v]]", &[])
+            .unwrap(),
+        QueryResult::Rel(vec![])
+    );
+    assert_eq!(
+        conn.q_str(&rtxn, "{:find [?e] :where [[?e :a/x ?v]] :limit 0}", &[])
+            .unwrap(),
+        QueryResult::Rel(vec![])
+    );
+    assert_eq!(
+        conn.q_str(&rtxn, "{:find [?e] :where [[?e :a/x ?v]] :offset 10}", &[])
+            .unwrap(),
         QueryResult::Rel(vec![])
     );
 }
@@ -83,30 +106,59 @@ fn transaction_atomicity_tempids_cas_and_call_edges() {
         .unwrap();
     {
         let rtxn = conn.read_txn().unwrap();
-        assert_eq!(conn.get_attr(&rtxn, ids[0], ":u/ref").unwrap(), Some(Value::Ref(ids[1])));
-        assert_eq!(conn.get_attr(&rtxn, ids[1], ":u/ref").unwrap(), Some(Value::Ref(ids[1])));
+        assert_eq!(
+            conn.get_attr(&rtxn, ids[0], ":u/ref").unwrap(),
+            Some(Value::Ref(ids[1]))
+        );
+        assert_eq!(
+            conn.get_attr(&rtxn, ids[1], ":u/ref").unwrap(),
+            Some(Value::Ref(ids[1]))
+        );
     }
 
     // UniqueViolation mid-batch rolls back earlier writes in the same transaction.
     let err = conn.transact(&[
-        TxItem::Assert(None, vec![(":u/id".into(), Value::I64(99)), (":u/name".into(), s("ghost"))]),
+        TxItem::Assert(
+            None,
+            vec![
+                (":u/id".into(), Value::I64(99)),
+                (":u/name".into(), s("ghost")),
+            ],
+        ),
         TxItem::Assert(Some(ids[0]), vec![(":u/id".into(), Value::I64(2))]),
     ]);
     assert!(matches!(err, Err(DatalogError::UniqueViolation { .. })));
     {
         let rtxn = conn.read_txn().unwrap();
-        assert_eq!(conn.lookup_entity_by_av(&rtxn, ":u/id", &Value::I64(99)).unwrap(), None);
+        assert_eq!(
+            conn.lookup_entity_by_av(&rtxn, ":u/id", &Value::I64(99))
+                .unwrap(),
+            None
+        );
     }
 
     // CAS on missing attribute fails; CAS on -0.0 == 0.0 succeeds.
     assert!(matches!(
-        conn.transact(&[TxItem::Cas(ids[0], ":u/num".into(), Value::F64(0.0), Value::F64(1.0))]),
+        conn.transact(&[TxItem::Cas(
+            ids[0],
+            ":u/num".into(),
+            Value::F64(0.0),
+            Value::F64(1.0)
+        )]),
         Err(DatalogError::CasFailed { .. })
     ));
-    conn.transact(&[TxItem::Assert(Some(ids[0]), vec![(":u/num".into(), Value::F64(-0.0))])])
-        .unwrap();
-    conn.transact(&[TxItem::Cas(ids[0], ":u/num".into(), Value::F64(0.0), Value::F64(5.0))])
-        .unwrap();
+    conn.transact(&[TxItem::Assert(
+        Some(ids[0]),
+        vec![(":u/num".into(), Value::F64(-0.0))],
+    )])
+    .unwrap();
+    conn.transact(&[TxItem::Cas(
+        ids[0],
+        ":u/num".into(),
+        Value::F64(0.0),
+        Value::F64(5.0),
+    )])
+    .unwrap();
 
     // Direct writes/retracts/cas to derived tuple attribute are rejected.
     for item in [
@@ -115,7 +167,10 @@ fn transaction_atomicity_tempids_cas_and_call_edges() {
         TxItem::RetractAttribute(ids[0], ":u/pair".into()),
         TxItem::Cas(ids[0], ":u/pair".into(), Value::I64(0), Value::I64(1)),
     ] {
-        assert!(matches!(conn.transact(&[item]), Err(DatalogError::TupleWrite(_))));
+        assert!(matches!(
+            conn.transact(&[item]),
+            Err(DatalogError::TupleWrite(_))
+        ));
     }
 
     // TxFn returning a nested TxItem::Call is rejected and rolls back earlier items.
@@ -128,7 +183,11 @@ fn transaction_atomicity_tempids_cas_and_call_edges() {
     ]);
     assert!(matches!(err, Err(DatalogError::Function(_))));
     let rtxn = conn.read_txn().unwrap();
-    assert_eq!(conn.lookup_entity_by_av(&rtxn, ":u/id", &Value::I64(123)).unwrap(), None);
+    assert_eq!(
+        conn.lookup_entity_by_av(&rtxn, ":u/id", &Value::I64(123))
+            .unwrap(),
+        None
+    );
     drop(rtxn);
 
     // RetractEntity on non-existent entity is a no-op.
@@ -168,7 +227,11 @@ fn builtins_predicates_in_joins_and_nested_queries_edges() {
 
     // i64::MIN / -1 overflow and division by zero
     assert!(matches!(
-        conn.q_str(&rtxn, &format!("[:find ?x :where [(/ {} -1) ?x]]", i64::MIN), &[]),
+        conn.q_str(
+            &rtxn,
+            &format!("[:find ?x :where [(/ {} -1) ?x]]", i64::MIN),
+            &[]
+        ),
         Err(DatalogError::Function(_))
     ));
     assert!(matches!(
@@ -187,20 +250,32 @@ fn builtins_predicates_in_joins_and_nested_queries_edges() {
         QueryResult::Rel(vec![vec![Value::I64(42), Value::I64(42)]])
     );
     assert_eq!(
-        conn.q_str(&rtxn, "[:find ?id :where [?e :p/id ?id] [?e :p/val ?v] [(= ?v ?v)]]", &[])
-            .unwrap(),
+        conn.q_str(
+            &rtxn,
+            "[:find ?id :where [?e :p/id ?id] [?e :p/val ?v] [(= ?v ?v)]]",
+            &[]
+        )
+        .unwrap(),
         QueryResult::Rel(vec![vec![Value::I64(2)]])
     );
     assert_eq!(
-        conn.q_str(&rtxn, "[:find ?id :where [?e :p/id ?id] [?e :p/val ?v] [(!= ?v ?v)]]", &[])
-            .unwrap(),
+        conn.q_str(
+            &rtxn,
+            "[:find ?id :where [?e :p/id ?id] [?e :p/val ?v] [(!= ?v ?v)]]",
+            &[]
+        )
+        .unwrap(),
         QueryResult::Rel(vec![vec![Value::I64(1)]])
     );
 
     // Instant vs I64 cross-type comparison
     assert_eq!(
-        conn.q_str(&rtxn, "[:find ?id :where [?e :p/id ?id] [?e :p/ts ?t] [(> ?t 1500)]]", &[])
-            .unwrap(),
+        conn.q_str(
+            &rtxn,
+            "[:find ?id :where [?e :p/id ?id] [?e :p/ts ?t] [(> ?t 1500)]]",
+            &[]
+        )
+        .unwrap(),
         QueryResult::Rel(vec![vec![Value::I64(2)]])
     );
 
@@ -214,7 +289,11 @@ fn builtins_predicates_in_joins_and_nested_queries_edges() {
 
     // get-else / missing? on unknown attr fails; get-some-else returns [:nil default]
     assert!(matches!(
-        conn.q_str(&rtxn, r#"[:find ?x :where [?e :p/id 1] [(get-else $ ?e :nope 0) ?x]]"#, &[]),
+        conn.q_str(
+            &rtxn,
+            r#"[:find ?x :where [?e :p/id 1] [(get-else $ ?e :nope 0) ?x]]"#,
+            &[]
+        ),
         Err(DatalogError::UnknownAttr(_))
     ));
     assert_eq!(
@@ -253,7 +332,11 @@ fn builtins_predicates_in_joins_and_nested_queries_edges() {
         QueryResult::Rel(vec![vec![Value::I64(1)], vec![Value::I64(2)]])
     );
     assert!(matches!(
-        conn.q_str(&rtxn, "[:find ?id :where [(q [:find ?e :where [?e :p/id ?i]] $) [[?a ?b]]]]", &[]),
+        conn.q_str(
+            &rtxn,
+            "[:find ?id :where [(q [:find ?e :where [?e :p/id ?i]] $) [[?a ?b]]]]",
+            &[]
+        ),
         Err(DatalogError::Parse(_))
     ));
 }
@@ -266,9 +349,27 @@ fn cyclic_rules_repeated_vars_and_mutual_recursion() {
     ])
     .unwrap();
     conn.transact(&[
-        TxItem::Assert(None, vec![(":g/id".into(), Value::I64(1)), (":g/to".into(), Value::I64(2))]),
-        TxItem::Assert(None, vec![(":g/id".into(), Value::I64(2)), (":g/to".into(), Value::I64(3))]),
-        TxItem::Assert(None, vec![(":g/id".into(), Value::I64(3)), (":g/to".into(), Value::I64(1))]),
+        TxItem::Assert(
+            None,
+            vec![
+                (":g/id".into(), Value::I64(1)),
+                (":g/to".into(), Value::I64(2)),
+            ],
+        ),
+        TxItem::Assert(
+            None,
+            vec![
+                (":g/id".into(), Value::I64(2)),
+                (":g/to".into(), Value::I64(3)),
+            ],
+        ),
+        TxItem::Assert(
+            None,
+            vec![
+                (":g/id".into(), Value::I64(3)),
+                (":g/to".into(), Value::I64(1)),
+            ],
+        ),
     ])
     .unwrap();
 
@@ -320,7 +421,13 @@ fn idoc_patch_async_and_markdown_edge_cases() {
     assert!(idoc_value("null").is_err());
     assert!(idoc_value_edn("{:a :kw}").is_err());
     assert!(idoc_value_edn("(1 2)").is_err());
-    assert!(idoc_get(r#"{"a":[1]}"#, &[PathSeg::Key("a".into()), PathSeg::Index(5)]).is_none());
+    assert!(
+        idoc_get(
+            r#"{"a":[1]}"#,
+            &[PathSeg::Key("a".into()), PathSeg::Index(5)]
+        )
+        .is_none()
+    );
 
     // Markdown errors
     assert!(idoc_value_markdown("text before header").is_err());
@@ -335,26 +442,31 @@ fn idoc_patch_async_and_markdown_edge_cases() {
             None,
             vec![
                 (":d/doc".into(), idoc_value(r#"{"n":1}"#).unwrap()),
-                (":d/async".into(), idoc_value(r#"{"tag":"pending"}"#).unwrap()),
+                (
+                    ":d/async".into(),
+                    idoc_value(r#"{"tag":"pending"}"#).unwrap(),
+                ),
             ],
         )])
         .unwrap()[0];
 
     // PatchIdoc replacing root with scalar is rejected; Inc overflow rejected.
-    assert!(conn
-        .transact(&[TxItem::PatchIdoc(
+    assert!(
+        conn.transact(&[TxItem::PatchIdoc(
             e,
             ":d/doc".into(),
             vec![PatchOp::Set(vec![], serde_json::json!(42))]
         )])
-        .is_err());
-    assert!(conn
-        .transact(&[TxItem::PatchIdoc(
+        .is_err()
+    );
+    assert!(
+        conn.transact(&[TxItem::PatchIdoc(
             e,
             ":d/doc".into(),
             vec![PatchOp::Dec(vec![PathSeg::Key("n".into())], i64::MIN)]
         )])
-        .is_err());
+        .is_err()
+    );
 
     // Async idoc entity retracted BEFORE process_idoc_jobs leaves no stale index entry after processing.
     assert_eq!(conn.idoc_jobs_pending().unwrap(), 1);
@@ -363,10 +475,15 @@ fn idoc_patch_async_and_markdown_edge_cases() {
     assert_eq!(conn.process_idoc_jobs().unwrap(), 2);
     assert_eq!(conn.idoc_jobs_pending().unwrap(), 0);
     let rtxn = conn.read_txn().unwrap();
-    assert!(conn
-        .idoc_match(&rtxn, Some(":d/async"), &[(vec![PathSeg::Key("tag".into())], s("pending"))])
+    assert!(
+        conn.idoc_match(
+            &rtxn,
+            Some(":d/async"),
+            &[(vec![PathSeg::Key("tag".into())], s("pending"))]
+        )
         .unwrap()
-        .is_empty());
+        .is_empty()
+    );
 }
 
 #[test]
@@ -376,7 +493,13 @@ fn wal_corrupt_length_partial_header_and_empty_file() {
     let wal_path = dir.path().join("wal.log");
 
     {
-        let conn = Conn::open_wal(&db, dir.path(), vec![AttrSpec::new(":w/n")], Durability::Relaxed).unwrap();
+        let conn = Conn::open_wal(
+            &db,
+            dir.path(),
+            vec![AttrSpec::new(":w/n")],
+            Durability::Relaxed,
+        )
+        .unwrap();
         assert!(wal_path.exists());
         assert_eq!(read_wal_records(&wal_path).unwrap().len(), 0);
         conn.transact(&[TxItem::Assert(None, vec![(":w/n".into(), Value::I64(1))])])
@@ -387,12 +510,24 @@ fn wal_corrupt_length_partial_header_and_empty_file() {
     // Append partial 3-byte header + corrupt u32::MAX frame; open_wal must truncate back cleanly.
     let valid_len = std::fs::metadata(&wal_path).unwrap().len();
     {
-        let mut f = std::fs::OpenOptions::new().append(true).open(&wal_path).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&wal_path)
+            .unwrap();
         f.write_all(&u32::MAX.to_le_bytes()).unwrap();
         f.write_all(&[1, 2, 3, 4]).unwrap();
     }
-    let conn2 = Conn::open_wal(&db, dir.path(), vec![AttrSpec::new(":w/n")], Durability::Strict).unwrap();
+    let conn2 = Conn::open_wal(
+        &db,
+        dir.path(),
+        vec![AttrSpec::new(":w/n")],
+        Durability::Strict,
+    )
+    .unwrap();
     assert_eq!(std::fs::metadata(&wal_path).unwrap().len(), valid_len);
     let rtxn = conn2.read_txn().unwrap();
-    assert_eq!(conn2.get_attr(&rtxn, 1, ":w/n").unwrap(), Some(Value::I64(1)));
+    assert_eq!(
+        conn2.get_attr(&rtxn, 1, ":w/n").unwrap(),
+        Some(Value::I64(1))
+    );
 }

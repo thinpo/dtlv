@@ -1,8 +1,6 @@
-use std::collections::BTreeMap;
 use dtlv_codec::Value;
-use dtlv_datalog::{
-    AttrSpec, Conn, DatalogError, PullValue, QueryResult, TxItem,
-};
+use dtlv_datalog::{AttrSpec, Conn, DatalogError, PullValue, QueryResult, TxItem};
+use std::collections::BTreeMap;
 use tempfile::tempdir;
 
 #[test]
@@ -14,10 +12,34 @@ fn upstream_order_limit_offset_and_pull_in_find() {
     ];
     let conn = Conn::open(dir.path(), schema).unwrap();
     conn.transact(&[
-        TxItem::Assert(None, vec![(":person/id".into(), Value::I64(1)), (":person/name".into(), Value::Str("Zoe".into()))]),
-        TxItem::Assert(None, vec![(":person/id".into(), Value::I64(2)), (":person/name".into(), Value::Str("Amy".into()))]),
-        TxItem::Assert(None, vec![(":person/id".into(), Value::I64(3)), (":person/name".into(), Value::Str("Bob".into()))]),
-        TxItem::Assert(None, vec![(":person/id".into(), Value::I64(4)), (":person/name".into(), Value::Str("Dan".into()))]),
+        TxItem::Assert(
+            None,
+            vec![
+                (":person/id".into(), Value::I64(1)),
+                (":person/name".into(), Value::Str("Zoe".into())),
+            ],
+        ),
+        TxItem::Assert(
+            None,
+            vec![
+                (":person/id".into(), Value::I64(2)),
+                (":person/name".into(), Value::Str("Amy".into())),
+            ],
+        ),
+        TxItem::Assert(
+            None,
+            vec![
+                (":person/id".into(), Value::I64(3)),
+                (":person/name".into(), Value::Str("Bob".into())),
+            ],
+        ),
+        TxItem::Assert(
+            None,
+            vec![
+                (":person/id".into(), Value::I64(4)),
+                (":person/name".into(), Value::Str("Dan".into())),
+            ],
+        ),
     ])
     .unwrap();
 
@@ -53,9 +75,15 @@ fn upstream_order_limit_offset_and_pull_in_find() {
         )
         .unwrap();
     let mut m4 = BTreeMap::new();
-    m4.insert(":person/name".into(), PullValue::Single(Value::Str("Dan".into())));
+    m4.insert(
+        ":person/name".into(),
+        PullValue::Single(Value::Str("Dan".into())),
+    );
     let mut m3 = BTreeMap::new();
-    m3.insert(":person/name".into(), PullValue::Single(Value::Str("Bob".into())));
+    m3.insert(
+        ":person/name".into(),
+        PullValue::Single(Value::Str("Bob".into())),
+    );
     assert_eq!(pulled, QueryResult::PulledColl(vec![m4, m3]));
 
     // :keys return map
@@ -86,10 +114,38 @@ fn upstream_index_range_seek_count_and_like() {
     ];
     let conn = Conn::open(dir.path(), schema).unwrap();
     conn.transact(&[
-        TxItem::Assert(None, vec![(":sec/ticker".into(), Value::Str("AAPL".into())), (":sec/price".into(), Value::F64(180.0)), (":sec/name".into(), Value::Str("Apple Inc.".into()))]),
-        TxItem::Assert(None, vec![(":sec/ticker".into(), Value::Str("AMZN".into())), (":sec/price".into(), Value::F64(190.0)), (":sec/name".into(), Value::Str("Amazon.com".into()))]),
-        TxItem::Assert(None, vec![(":sec/ticker".into(), Value::Str("MSFT".into())), (":sec/price".into(), Value::F64(420.0)), (":sec/name".into(), Value::Str("Microsoft".into()))]),
-        TxItem::Assert(None, vec![(":sec/ticker".into(), Value::Str("NVDA".into())), (":sec/price".into(), Value::F64(140.0)), (":sec/name".into(), Value::Str("NVIDIA".into()))]),
+        TxItem::Assert(
+            None,
+            vec![
+                (":sec/ticker".into(), Value::Str("AAPL".into())),
+                (":sec/price".into(), Value::F64(180.0)),
+                (":sec/name".into(), Value::Str("Apple Inc.".into())),
+            ],
+        ),
+        TxItem::Assert(
+            None,
+            vec![
+                (":sec/ticker".into(), Value::Str("AMZN".into())),
+                (":sec/price".into(), Value::F64(190.0)),
+                (":sec/name".into(), Value::Str("Amazon.com".into())),
+            ],
+        ),
+        TxItem::Assert(
+            None,
+            vec![
+                (":sec/ticker".into(), Value::Str("MSFT".into())),
+                (":sec/price".into(), Value::F64(420.0)),
+                (":sec/name".into(), Value::Str("Microsoft".into())),
+            ],
+        ),
+        TxItem::Assert(
+            None,
+            vec![
+                (":sec/ticker".into(), Value::Str("NVDA".into())),
+                (":sec/price".into(), Value::F64(140.0)),
+                (":sec/name".into(), Value::Str("NVIDIA".into())),
+            ],
+        ),
     ])
     .unwrap();
 
@@ -102,11 +158,17 @@ fn upstream_index_range_seek_count_and_like() {
     assert_eq!(range.len(), 2);
 
     // seek_datoms >= 185.0
-    let seek = conn.seek_datoms(&rtxn, ":sec/price", &Value::F64(185.0)).unwrap();
+    let seek = conn
+        .seek_datoms(&rtxn, ":sec/price", &Value::F64(185.0))
+        .unwrap();
     assert_eq!(seek.len(), 2);
 
     // count_datoms
-    assert_eq!(conn.count_datoms(&rtxn, ":sec/ticker", &Value::Str("AAPL".into())).unwrap(), 1);
+    assert_eq!(
+        conn.count_datoms(&rtxn, ":sec/ticker", &Value::Str("AAPL".into()))
+            .unwrap(),
+        1
+    );
 
     // SQL-style like wildcard matching
     let like_res = conn
@@ -130,14 +192,20 @@ fn upstream_composite_tuple_uuid_doc_and_cas() {
     ];
     let conn = Conn::open(dir.path(), schema).unwrap();
     let uuid1 = [1u8; 16];
-    let tup = Value::Tuple(vec![Value::Keyword(":XNAS".into()), Value::Str("AAPL".into())]);
+    let tup = Value::Tuple(vec![
+        Value::Keyword(":XNAS".into()),
+        Value::Str("AAPL".into()),
+    ]);
     let ids = conn
         .transact(&[TxItem::Assert(
             None,
             vec![
                 (":listing/tuple".into(), tup.clone()),
                 (":sec/uuid".into(), Value::Uuid(uuid1)),
-                (":sec/extra-terms".into(), Value::Doc(r#"{"boardLot":100,"tickTable":"US"}"#.into())),
+                (
+                    ":sec/extra-terms".into(),
+                    Value::Doc(r#"{"boardLot":100,"tickTable":"US"}"#.into()),
+                ),
                 (":sec/lot-size".into(), Value::I64(100)),
             ],
         )])
@@ -147,17 +215,36 @@ fn upstream_composite_tuple_uuid_doc_and_cas() {
     // Lookup by composite tuple
     {
         let rtxn = conn.read_txn().unwrap();
-        assert_eq!(conn.entid(&rtxn, ":listing/tuple", &tup).unwrap(), Some(eid));
-        assert_eq!(conn.entid(&rtxn, ":sec/uuid", &Value::Uuid(uuid1)).unwrap(), Some(eid));
+        assert_eq!(
+            conn.entid(&rtxn, ":listing/tuple", &tup).unwrap(),
+            Some(eid)
+        );
+        assert_eq!(
+            conn.entid(&rtxn, ":sec/uuid", &Value::Uuid(uuid1)).unwrap(),
+            Some(eid)
+        );
     }
 
     // CAS success
-    conn.transact(&[TxItem::Cas(eid, ":sec/lot-size".into(), Value::I64(100), Value::I64(200))])
-        .unwrap();
+    conn.transact(&[TxItem::Cas(
+        eid,
+        ":sec/lot-size".into(),
+        Value::I64(100),
+        Value::I64(200),
+    )])
+    .unwrap();
     // CAS failure when expected doesn't match
-    let err = conn.transact(&[TxItem::Cas(eid, ":sec/lot-size".into(), Value::I64(100), Value::I64(300))]);
+    let err = conn.transact(&[TxItem::Cas(
+        eid,
+        ":sec/lot-size".into(),
+        Value::I64(100),
+        Value::I64(300),
+    )]);
     assert!(matches!(err, Err(DatalogError::CasFailed { .. })));
 
     let rtxn2 = conn.read_txn().unwrap();
-    assert_eq!(conn.get_attr(&rtxn2, eid, ":sec/lot-size").unwrap(), Some(Value::I64(200)));
+    assert_eq!(
+        conn.get_attr(&rtxn2, eid, ":sec/lot-size").unwrap(),
+        Some(Value::I64(200))
+    );
 }

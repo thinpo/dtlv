@@ -10,8 +10,14 @@ fn nested_queries_see_the_outer_rules() {
     let conn = Conn::open_mem(vec![AttrSpec::new(":par/of"), AttrSpec::new(":par/name")]).unwrap();
     // a -> b -> c, stored as (child :par/of parent-name) facts.
     conn.transact(&[
-        TxItem::Assert(None, vec![(":par/name".into(), s("b")), (":par/of".into(), s("a"))]),
-        TxItem::Assert(None, vec![(":par/name".into(), s("c")), (":par/of".into(), s("b"))]),
+        TxItem::Assert(
+            None,
+            vec![(":par/name".into(), s("b")), (":par/of".into(), s("a"))],
+        ),
+        TxItem::Assert(
+            None,
+            vec![(":par/name".into(), s("c")), (":par/of".into(), s("b"))],
+        ),
     ])
     .unwrap();
     let rules = r#"[

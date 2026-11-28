@@ -9,7 +9,9 @@ fn schema() -> Vec<AttrSpec> {
     vec![
         AttrSpec::new(":person/first"),
         AttrSpec::new(":person/last"),
-        AttrSpec::new(":person/full").tuple_of(&[":person/first", ":person/last"]).unique_identity(),
+        AttrSpec::new(":person/full")
+            .tuple_of(&[":person/first", ":person/last"])
+            .unique_identity(),
         AttrSpec::new(":counter/n"),
         AttrSpec::new(":counter/id").unique_identity(),
     ]
@@ -29,12 +31,18 @@ fn tuple_attribute_is_maintained_from_sources() {
     let eids = conn
         .transact(&[TxItem::Assert(
             None,
-            vec![(":person/first".into(), s("Ann")), (":person/last".into(), s("Lee"))],
+            vec![
+                (":person/first".into(), s("Ann")),
+                (":person/last".into(), s("Lee")),
+            ],
         )])
         .unwrap();
     let e = eids[0];
 
-    let hit = eids_where(&conn, r#"[:find [?e ...] :where [?e :person/full ["Ann" "Lee"]]]"#);
+    let hit = eids_where(
+        &conn,
+        r#"[:find [?e ...] :where [?e :person/full ["Ann" "Lee"]]]"#,
+    );
     assert_eq!(hit, vec![Value::Ref(e)]);
 
     // Changing a source rewrites the tuple; the old tuple no longer matches.
@@ -43,11 +51,25 @@ fn tuple_attribute_is_maintained_from_sources() {
         vec![(":person/last".into(), s("Kim"))],
     )])
     .unwrap();
-    assert!(eids_where(&conn, r#"[:find [?e ...] :where [?e :person/full ["Ann" "Lee"]]]"#).is_empty());
-    assert_eq!(eids_where(&conn, r#"[:find [?e ...] :where [?e :person/full ["Ann" "Kim"]]]"#).len(), 1);
+    assert!(
+        eids_where(
+            &conn,
+            r#"[:find [?e ...] :where [?e :person/full ["Ann" "Lee"]]]"#
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        eids_where(
+            &conn,
+            r#"[:find [?e ...] :where [?e :person/full ["Ann" "Kim"]]]"#
+        )
+        .len(),
+        1
+    );
 
     // Retracting a source removes the tuple.
-    conn.transact(&[TxItem::RetractAttribute(e, ":person/first".into())]).unwrap();
+    conn.transact(&[TxItem::RetractAttribute(e, ":person/first".into())])
+        .unwrap();
     let rtxn = conn.read_txn().unwrap();
     assert_eq!(conn.get_attr(&rtxn, e, ":person/full").unwrap(), None);
 }
@@ -61,16 +83,28 @@ fn tuple_attribute_cannot_be_written_directly() {
             vec![(":person/full".into(), Value::Tuple(vec![s("A"), s("B")]))],
         )])
         .unwrap_err();
-    assert!(matches!(err, DatalogError::TupleWrite(ref a) if a == ":person/full"), "got {err:?}");
+    assert!(
+        matches!(err, DatalogError::TupleWrite(ref a) if a == ":person/full"),
+        "got {err:?}"
+    );
 }
 
 #[test]
 fn tuple_source_must_be_in_schema_and_cardinality_one() {
     let bad_missing = vec![AttrSpec::new(":t/x").tuple_of(&[":t/missing"])];
-    assert!(matches!(Conn::open_mem(bad_missing), Err(DatalogError::Schema(_))));
+    assert!(matches!(
+        Conn::open_mem(bad_missing),
+        Err(DatalogError::Schema(_))
+    ));
 
-    let bad_many = vec![AttrSpec::new(":t/a").many(), AttrSpec::new(":t/x").tuple_of(&[":t/a"])];
-    assert!(matches!(Conn::open_mem(bad_many), Err(DatalogError::Schema(_))));
+    let bad_many = vec![
+        AttrSpec::new(":t/a").many(),
+        AttrSpec::new(":t/x").tuple_of(&[":t/a"]),
+    ];
+    assert!(matches!(
+        Conn::open_mem(bad_many),
+        Err(DatalogError::Schema(_))
+    ));
 }
 
 #[test]
@@ -82,7 +116,8 @@ fn retract_attribute_removes_all_values() {
             vec![(":tags/t".into(), s("a")), (":tags/t".into(), s("b"))],
         )])
         .unwrap()[0];
-    conn.transact(&[TxItem::RetractAttribute(e, ":tags/t".into())]).unwrap();
+    conn.transact(&[TxItem::RetractAttribute(e, ":tags/t".into())])
+        .unwrap();
     let rtxn = conn.read_txn().unwrap();
     assert_eq!(conn.get_attr(&rtxn, e, ":tags/t").unwrap(), None);
 }
@@ -117,11 +152,18 @@ fn transaction_function_reads_in_flight_state_and_writes_atomically() {
     });
 
     for _ in 0..3 {
-        conn.transact(&[TxItem::Call(":counter/inc".into(), vec![s("hits")])]).unwrap();
+        conn.transact(&[TxItem::Call(":counter/inc".into(), vec![s("hits")])])
+            .unwrap();
     }
     let rtxn = conn.read_txn().unwrap();
-    let e = conn.lookup_entity_by_av(&rtxn, ":counter/id", &s("hits")).unwrap().unwrap();
-    assert_eq!(conn.get_attr(&rtxn, e, ":counter/n").unwrap(), Some(Value::I64(3)));
+    let e = conn
+        .lookup_entity_by_av(&rtxn, ":counter/id", &s("hits"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        conn.get_attr(&rtxn, e, ":counter/n").unwrap(),
+        Some(Value::I64(3))
+    );
 }
 
 #[test]
@@ -138,7 +180,11 @@ fn failing_transaction_function_rolls_back_the_whole_transaction() {
         .unwrap_err();
     assert!(matches!(err, DatalogError::Function(_)), "got {err:?}");
     let rtxn = conn.read_txn().unwrap();
-    assert_eq!(conn.lookup_entity_by_av(&rtxn, ":counter/id", &s("before")).unwrap(), None);
+    assert_eq!(
+        conn.lookup_entity_by_av(&rtxn, ":counter/id", &s("before"))
+            .unwrap(),
+        None
+    );
 }
 
 #[test]

@@ -24,7 +24,11 @@ pub struct FtsConfig {
 
 impl Default for FtsConfig {
     fn default() -> Self {
-        Self { stopwords: true, stem: false, index_positions: false }
+        Self {
+            stopwords: true,
+            stem: false,
+            index_positions: false,
+        }
     }
 }
 
@@ -34,7 +38,11 @@ impl FtsConfig {
     }
 
     fn from_bits(b: u8) -> Self {
-        Self { stopwords: b & 1 != 0, stem: b & 2 != 0, index_positions: b & 4 != 0 }
+        Self {
+            stopwords: b & 1 != 0,
+            stem: b & 2 != 0,
+            index_positions: b & 4 != 0,
+        }
     }
 }
 
@@ -52,9 +60,9 @@ pub enum Query {
 }
 
 const STOPWORDS: &[&str] = &[
-    "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "if", "in", "into", "is", "it", "no", "not",
-    "of", "on", "or", "such", "that", "the", "their", "then", "there", "these", "they", "this", "to", "was",
-    "will", "with",
+    "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "if", "in", "into", "is", "it",
+    "no", "not", "of", "on", "or", "such", "that", "the", "their", "then", "there", "these",
+    "they", "this", "to", "was", "will", "with",
 ];
 
 /// Splits text into `(term, position)` pairs. Stopwords are dropped but still advance the position,
@@ -116,7 +124,11 @@ fn posting_key(term: &str, doc: &[u8]) -> Vec<u8> {
 
 /// Entity id of a document key (its first eight bytes).
 pub fn doc_entity(doc: &[u8]) -> EntityId {
-    u64::from_be_bytes(doc[..8].try_into().expect("document keys start with an entity id"))
+    u64::from_be_bytes(
+        doc[..8]
+            .try_into()
+            .expect("document keys start with an entity id"),
+    )
 }
 
 /// Posting value: term frequency (u32 BE), then one u32 BE position per occurrence when positions are kept.
@@ -151,7 +163,14 @@ impl FullTextIndex {
             Some(b) if b.len() == 1 => FtsConfig::from_bits(b[0]),
             _ => FtsConfig::default(),
         };
-        Ok(Self { postings, doc_lens, doc_terms, meta, cfg, analyzer: None })
+        Ok(Self {
+            postings,
+            doc_lens,
+            doc_terms,
+            meta,
+            cfg,
+            analyzer: None,
+        })
     }
 
     pub fn config(&self) -> FtsConfig {
@@ -174,7 +193,9 @@ impl FullTextIndex {
     /// would no longer match the analyzer.
     pub fn set_config(&mut self, wtxn: &mut WriteTxn<'_>, cfg: FtsConfig) -> Result<(), KvError> {
         if read_u64_rw(&self.meta, wtxn, DOC_COUNT_KEY)? > 0 && cfg != self.cfg {
-            return Err(KvError::Config("cannot change analysis settings after documents are indexed".into()));
+            return Err(KvError::Config(
+                "cannot change analysis settings after documents are indexed".into(),
+            ));
         }
         self.meta.put(wtxn, CONFIG_KEY, &[cfg.to_bits()])?;
         self.cfg = cfg;
@@ -197,8 +218,13 @@ impl FullTextIndex {
 
             let n = read_u64_rw(&self.meta, wtxn, DOC_COUNT_KEY)?;
             let total = read_u64_rw(&self.meta, wtxn, TOTAL_LEN_KEY)?;
-            self.meta.put(wtxn, DOC_COUNT_KEY, &n.saturating_sub(1).to_be_bytes())?;
-            self.meta.put(wtxn, TOTAL_LEN_KEY, &total.saturating_sub(old_len).to_be_bytes())?;
+            self.meta
+                .put(wtxn, DOC_COUNT_KEY, &n.saturating_sub(1).to_be_bytes())?;
+            self.meta.put(
+                wtxn,
+                TOTAL_LEN_KEY,
+                &total.saturating_sub(old_len).to_be_bytes(),
+            )?;
         }
         Ok(())
     }
@@ -218,7 +244,12 @@ impl FullTextIndex {
 
     /// Indexes `text` as the document `doc`. Re-indexing the same key replaces its text. `doc` must start
     /// with the entity id, so several values of one entity stay separate documents.
-    pub fn index_entry(&self, wtxn: &mut WriteTxn<'_>, doc: &[u8], text: &str) -> Result<(), KvError> {
+    pub fn index_entry(
+        &self,
+        wtxn: &mut WriteTxn<'_>,
+        doc: &[u8],
+        text: &str,
+    ) -> Result<(), KvError> {
         self.remove_entry(wtxn, doc)?;
 
         let tokens = self.tokens(text);
@@ -242,7 +273,8 @@ impl FullTextIndex {
         let doc_len = tokens.len() as u64;
         self.doc_lens.put(wtxn, doc, &doc_len.to_be_bytes())?;
         let unique: Vec<&str> = by_term.keys().copied().collect();
-        self.doc_terms.put(wtxn, doc, unique.join("\0").as_bytes())?;
+        self.doc_terms
+            .put(wtxn, doc, unique.join("\0").as_bytes())?;
 
         let n = read_u64_rw(&self.meta, wtxn, DOC_COUNT_KEY)? + 1;
         let total = read_u64_rw(&self.meta, wtxn, TOTAL_LEN_KEY)? + doc_len;
@@ -252,14 +284,23 @@ impl FullTextIndex {
     }
 
     /// Indexes an entity's whole text as one document (the entity-only key).
-    pub fn index_doc(&self, wtxn: &mut WriteTxn<'_>, eid: EntityId, text: &str) -> Result<(), KvError> {
+    pub fn index_doc(
+        &self,
+        wtxn: &mut WriteTxn<'_>,
+        eid: EntityId,
+        text: &str,
+    ) -> Result<(), KvError> {
         self.index_entry(wtxn, &eid.to_be_bytes(), text)
     }
 
     fn stats(&self, rtxn: &ReadTxn<'_>) -> Result<Stats, KvError> {
         let n_docs = read_u64(&self.meta, rtxn, DOC_COUNT_KEY)? as f64;
         let total = read_u64(&self.meta, rtxn, TOTAL_LEN_KEY)? as f64;
-        let avg_dl = if n_docs > 0.0 { (total / n_docs).max(1.0) } else { 1.0 };
+        let avg_dl = if n_docs > 0.0 {
+            (total / n_docs).max(1.0)
+        } else {
+            1.0
+        };
         Ok(Stats { n_docs, avg_dl })
     }
 
@@ -274,14 +315,28 @@ impl FullTextIndex {
                 continue;
             }
             let tf = u32::from_be_bytes(v[0..4].try_into().unwrap());
-            let positions = v[4..].as_chunks::<4>().0.iter().map(|c| u32::from_be_bytes(*c)).collect();
-            out.push(Posting { doc: k[prefix.len()..].to_vec(), tf, positions });
+            let positions = v[4..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| u32::from_be_bytes(*c))
+                .collect();
+            out.push(Posting {
+                doc: k[prefix.len()..].to_vec(),
+                tf,
+                positions,
+            });
         }
         Ok(out)
     }
 
     /// BM25 contributions of one term, keyed by document.
-    fn bm25_term(&self, rtxn: &ReadTxn<'_>, stats: Stats, postings: &[Posting]) -> Result<HashMap<Vec<u8>, f64>, KvError> {
+    fn bm25_term(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        stats: Stats,
+        postings: &[Posting],
+    ) -> Result<HashMap<Vec<u8>, f64>, KvError> {
         let df = postings.len() as f64;
         let idf = ((stats.n_docs - df + 0.5) / (df + 0.5) + 1.0).ln();
         let mut out = HashMap::with_capacity(postings.len());
@@ -295,7 +350,12 @@ impl FullTextIndex {
     }
 
     /// Documents matching one exact term, with BM25 scores.
-    fn term_docs(&self, rtxn: &ReadTxn<'_>, term: &str, stats: Stats) -> Result<HashMap<Vec<u8>, f64>, KvError> {
+    fn term_docs(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        term: &str,
+        stats: Stats,
+    ) -> Result<HashMap<Vec<u8>, f64>, KvError> {
         let postings = self.postings_of(rtxn, term)?;
         if postings.is_empty() {
             return Ok(HashMap::new());
@@ -314,12 +374,20 @@ impl FullTextIndex {
 
     /// Entity-level evaluation. Leaves match documents and collapse to entities, so boolean operators see
     /// each entity once no matter how many of its values match.
-    fn eval(&self, rtxn: &ReadTxn<'_>, q: &Query, stats: Stats) -> Result<HashMap<EntityId, f64>, KvError> {
+    fn eval(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        q: &Query,
+        stats: Stats,
+    ) -> Result<HashMap<EntityId, f64>, KvError> {
         match q {
             Query::Text(text) => {
                 let mut out: HashMap<EntityId, f64> = HashMap::new();
                 for (term, _) in self.tokens(text) {
-                    merge_or(&mut out, Self::collapse(self.term_docs(rtxn, &term, stats)?));
+                    merge_or(
+                        &mut out,
+                        Self::collapse(self.term_docs(rtxn, &term, stats)?),
+                    );
                 }
                 Ok(out)
             }
@@ -334,12 +402,19 @@ impl FullTextIndex {
                 let mut terms = std::collections::BTreeSet::new();
                 for item in self.postings.prefix_iter(rtxn, prefix.as_bytes())? {
                     let (k, _) = item?;
-                    if let Some(term) = k.iter().position(|&b| b == 0).and_then(|end| std::str::from_utf8(&k[..end]).ok()) {
+                    if let Some(term) = k
+                        .iter()
+                        .position(|&b| b == 0)
+                        .and_then(|end| std::str::from_utf8(&k[..end]).ok())
+                    {
                         terms.insert(term.to_string());
                     }
                 }
                 for term in terms {
-                    merge_or(&mut out, Self::collapse(self.term_docs(rtxn, &term, stats)?));
+                    merge_or(
+                        &mut out,
+                        Self::collapse(self.term_docs(rtxn, &term, stats)?),
+                    );
                 }
                 Ok(out)
             }
@@ -383,9 +458,16 @@ impl FullTextIndex {
     }
 
     /// Documents containing the analyzed phrase at consecutive positions (after stopword gaps).
-    fn eval_phrase(&self, rtxn: &ReadTxn<'_>, text: &str, stats: Stats) -> Result<HashMap<Vec<u8>, f64>, KvError> {
+    fn eval_phrase(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        text: &str,
+        stats: Stats,
+    ) -> Result<HashMap<Vec<u8>, f64>, KvError> {
         if !self.cfg.index_positions {
-            return Err(KvError::Config("phrase search requires index_positions".into()));
+            return Err(KvError::Config(
+                "phrase search requires index_positions".into(),
+            ));
         }
         let tokens = self.tokens(text);
         let Some(&(_, base)) = tokens.first() else {
@@ -398,7 +480,10 @@ impl FullTextIndex {
             if postings.is_empty() {
                 return Ok(HashMap::new());
             }
-            let by_doc = postings.iter().map(|p| (p.doc.clone(), p.positions.clone())).collect();
+            let by_doc = postings
+                .iter()
+                .map(|p| (p.doc.clone(), p.positions.clone()))
+                .collect();
             per_term.push((pos - base, by_doc, postings));
         }
         // Candidate documents contain every term; keep those where some start position lines the terms up.
@@ -408,7 +493,9 @@ impl FullTextIndex {
         }
         let mut hits: Vec<Vec<u8>> = Vec::new();
         for doc in candidates {
-            let Some(starts) = per_term[0].1.get(&doc) else { continue };
+            let Some(starts) = per_term[0].1.get(&doc) else {
+                continue;
+            };
             let matched = starts.iter().any(|&p0| {
                 per_term.iter().all(|(offset, by_doc, _)| {
                     by_doc
@@ -428,7 +515,8 @@ impl FullTextIndex {
         for (_, _, postings) in &per_term {
             let df = postings.len() as f64;
             let idf = ((stats.n_docs - df + 0.5) / (df + 0.5) + 1.0).ln();
-            let tf_by_doc: HashMap<&[u8], u32> = postings.iter().map(|p| (p.doc.as_slice(), p.tf)).collect();
+            let tf_by_doc: HashMap<&[u8], u32> =
+                postings.iter().map(|p| (p.doc.as_slice(), p.tf)).collect();
             for doc in &hits {
                 if let Some(&tf_raw) = tf_by_doc.get(doc.as_slice()) {
                     let dl = doc_lens_cache[doc.as_slice()];
@@ -442,12 +530,22 @@ impl FullTextIndex {
     }
 
     /// BM25 search for free text (same as `Query::Text`), returning `(EntityId, score)` sorted descending.
-    pub fn search(&self, rtxn: &ReadTxn<'_>, query: &str, limit: usize) -> Result<Vec<(EntityId, f64)>, KvError> {
+    pub fn search(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<(EntityId, f64)>, KvError> {
         self.search_query(rtxn, &Query::Text(query.to_owned()), limit)
     }
 
     /// Evaluates a query tree and returns the top `limit` entities by score.
-    pub fn search_query(&self, rtxn: &ReadTxn<'_>, query: &Query, limit: usize) -> Result<Vec<(EntityId, f64)>, KvError> {
+    pub fn search_query(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        query: &Query,
+        limit: usize,
+    ) -> Result<Vec<(EntityId, f64)>, KvError> {
         // No empty-index shortcut: eval must still reject misconfigured queries (phrase without positions).
         let stats = self.stats(rtxn)?;
         let scores = self.eval(rtxn, query, stats)?;
@@ -456,7 +554,12 @@ impl FullTextIndex {
 
     /// Document-level search for free text: `(document key, score)` sorted descending. The key starts with
     /// the entity id and carries whatever suffix the indexer chose (for datoms: attribute and value).
-    pub fn search_docs(&self, rtxn: &ReadTxn<'_>, query: &str, limit: usize) -> Result<Vec<(Vec<u8>, f64)>, KvError> {
+    pub fn search_docs(
+        &self,
+        rtxn: &ReadTxn<'_>,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<(Vec<u8>, f64)>, KvError> {
         let stats = self.stats(rtxn)?;
         if stats.n_docs == 0.0 {
             return Ok(Vec::new());
@@ -468,15 +571,26 @@ impl FullTextIndex {
             }
         }
         let mut ranked: Vec<(Vec<u8>, f64)> = docs.into_iter().collect();
-        ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
+        ranked.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.0.cmp(&b.0))
+        });
         ranked.truncate(limit);
         Ok(ranked)
     }
 }
 
 /// Sorts `(id, score)` pairs by descending score, breaking ties by id, and keeps the top `limit`.
-fn rank<K: Ord + Clone + Into<EntityId>>(mut items: Vec<(K, f64)>, limit: usize) -> Vec<(EntityId, f64)> {
-    items.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0)));
+fn rank<K: Ord + Clone + Into<EntityId>>(
+    mut items: Vec<(K, f64)>,
+    limit: usize,
+) -> Vec<(EntityId, f64)> {
+    items.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.0.cmp(&b.0))
+    });
     items.truncate(limit);
     items.into_iter().map(|(k, s)| (k.into(), s)).collect()
 }
@@ -500,8 +614,14 @@ mod tests {
 
     #[test]
     fn stemming_option_is_applied_to_tokens() {
-        let cfg = FtsConfig { stem: true, ..FtsConfig::default() };
-        let terms: Vec<String> = analyze("Running dogs", cfg).into_iter().map(|(t, _)| t).collect();
+        let cfg = FtsConfig {
+            stem: true,
+            ..FtsConfig::default()
+        };
+        let terms: Vec<String> = analyze("Running dogs", cfg)
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect();
         assert_eq!(terms, vec!["run", "dog"]);
     }
 

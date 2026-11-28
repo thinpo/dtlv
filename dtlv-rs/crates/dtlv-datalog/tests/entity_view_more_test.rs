@@ -34,7 +34,11 @@ fn touch_covers_many_attributes_and_noindex_values() {
         .unwrap()[0];
     let rtxn = c.read_txn().unwrap();
     let all: BTreeMap<String, Value> = c.entity(&rtxn, e).touch().unwrap();
-    assert_eq!(all.get(":p/secret"), Some(&s("hidden")), "noindex values are still entity data");
+    assert_eq!(
+        all.get(":p/secret"),
+        Some(&s("hidden")),
+        "noindex values are still entity data"
+    );
     assert_eq!(all.get(":p/tag"), Some(&Value::Tuple(vec![s("a"), s("b")])));
     assert_eq!(all.get(":p/score"), Some(&Value::I64(9)));
     assert_eq!(all.len(), 4, "name, secret, tag, and score");
@@ -53,7 +57,12 @@ fn entity_reads_for_a_missing_id_are_empty() {
 #[test]
 fn assoc_and_dissoc_respect_cardinality() {
     let c = conn();
-    let e = c.transact(&[TxItem::Assert(None, vec![(":p/name".into(), s("bo")), (":p/tag".into(), s("x"))])]).unwrap()[0];
+    let e = c
+        .transact(&[TxItem::Assert(
+            None,
+            vec![(":p/name".into(), s("bo")), (":p/tag".into(), s("x"))],
+        )])
+        .unwrap()[0];
     let rtxn = c.read_txn().unwrap();
     let add_tag = c.entity(&rtxn, e).assoc(":p/tag", s("y"));
     let replace_score = c.entity(&rtxn, e).assoc(":p/score", Value::I64(3));
@@ -61,7 +70,11 @@ fn assoc_and_dissoc_respect_cardinality() {
     c.transact(&[add_tag, replace_score]).unwrap();
     let rtxn = c.read_txn().unwrap();
     let ent = c.entity(&rtxn, e);
-    assert_eq!(ent.get(":p/tag").unwrap(), Some(Value::Tuple(vec![s("x"), s("y")])), "many adds");
+    assert_eq!(
+        ent.get(":p/tag").unwrap(),
+        Some(Value::Tuple(vec![s("x"), s("y")])),
+        "many adds"
+    );
     assert_eq!(ent.get(":p/score").unwrap(), Some(Value::I64(3)));
     drop(rtxn);
 
@@ -71,14 +84,29 @@ fn assoc_and_dissoc_respect_cardinality() {
     c.transact(&[drop_tags]).unwrap();
     let rtxn = c.read_txn().unwrap();
     assert_eq!(c.entity(&rtxn, e).get(":p/tag").unwrap(), None);
-    assert_eq!(c.entity(&rtxn, e).get(":p/name").unwrap(), Some(s("bo")), "other attributes stay");
+    assert_eq!(
+        c.entity(&rtxn, e).get(":p/name").unwrap(),
+        Some(s("bo")),
+        "other attributes stay"
+    );
 }
 
 #[test]
 fn lookup_by_unique_attribute_and_by_missing_value() {
     let c = conn();
-    let e = c.transact(&[TxItem::Assert(None, vec![(":p/name".into(), s("cy"))])]).unwrap()[0];
+    let e = c
+        .transact(&[TxItem::Assert(None, vec![(":p/name".into(), s("cy"))])])
+        .unwrap()[0];
     let rtxn = c.read_txn().unwrap();
-    assert_eq!(c.entity_by_lookup(&rtxn, ":p/name", &s("cy")).unwrap().map(|x| x.eid()), Some(e));
-    assert!(c.entity_by_lookup(&rtxn, ":p/name", &s("nobody")).unwrap().is_none());
+    assert_eq!(
+        c.entity_by_lookup(&rtxn, ":p/name", &s("cy"))
+            .unwrap()
+            .map(|x| x.eid()),
+        Some(e)
+    );
+    assert!(
+        c.entity_by_lookup(&rtxn, ":p/name", &s("nobody"))
+            .unwrap()
+            .is_none()
+    );
 }

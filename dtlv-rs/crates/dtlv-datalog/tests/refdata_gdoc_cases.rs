@@ -1,9 +1,9 @@
-use std::time::Instant;
 use dtlv_codec::Value;
 use dtlv_datalog::parser::parse_iso8601_utc_ms;
 use dtlv_datalog::{
     AttrSpec, Conn, EntityRef, PullSelector, PullValue, QueryResult, TxItem, TxVal,
 };
+use std::time::Instant;
 use tempfile::tempdir;
 
 fn gdoc_schema() -> Vec<AttrSpec> {
@@ -78,50 +78,92 @@ fn test_3_2_equity_penetration_and_restricted_list() {
         TxItem::AssertRef(
             EntityRef::TempId("root".into()),
             vec![
-                (":entity/lei".into(), TxVal::Val(Value::Str("5493001KJTIIGC8Y1R12".into()))),
-                (":entity/name".into(), TxVal::Val(Value::Str("Alpha Group Holding".into()))),
+                (
+                    ":entity/lei".into(),
+                    TxVal::Val(Value::Str("5493001KJTIIGC8Y1R12".into())),
+                ),
+                (
+                    ":entity/name".into(),
+                    TxVal::Val(Value::Str("Alpha Group Holding".into())),
+                ),
             ],
         ),
         TxItem::AssertRef(
             EntityRef::TempId("sub".into()),
             vec![
-                (":entity/lei".into(), TxVal::Val(Value::Str("LEI-SUB-1".into()))),
-                (":entity/name".into(), TxVal::Val(Value::Str("Alpha Capital Ltd".into()))),
+                (
+                    ":entity/lei".into(),
+                    TxVal::Val(Value::Str("LEI-SUB-1".into())),
+                ),
+                (
+                    ":entity/name".into(),
+                    TxVal::Val(Value::Str("Alpha Capital Ltd".into())),
+                ),
                 (":entity/parent".into(), TxVal::TempRef("root".into())),
             ],
         ),
         TxItem::AssertRef(
             EntityRef::TempId("eq".into()),
             vec![
-                (":instrument/perm-id".into(), TxVal::Val(Value::Str("PERM-ALPH".into()))),
-                (":instrument/asset-class".into(), TxVal::Val(Value::Keyword(":equity".into()))),
+                (
+                    ":instrument/perm-id".into(),
+                    TxVal::Val(Value::Str("PERM-ALPH".into())),
+                ),
+                (
+                    ":instrument/asset-class".into(),
+                    TxVal::Val(Value::Keyword(":equity".into())),
+                ),
                 (":instrument/issuer".into(), TxVal::TempRef("sub".into())),
             ],
         ),
         TxItem::AssertRef(
             EntityRef::TempId("opt".into()),
             vec![
-                (":instrument/perm-id".into(), TxVal::Val(Value::Str("PERM-ALPH-C100".into()))),
-                (":instrument/asset-class".into(), TxVal::Val(Value::Keyword(":option".into()))),
+                (
+                    ":instrument/perm-id".into(),
+                    TxVal::Val(Value::Str("PERM-ALPH-C100".into())),
+                ),
+                (
+                    ":instrument/asset-class".into(),
+                    TxVal::Val(Value::Keyword(":option".into())),
+                ),
                 (":instrument/underlying".into(), TxVal::TempRef("eq".into())),
             ],
         ),
         TxItem::AssertRef(
             EntityRef::New,
             vec![
-                (":listing/key".into(), TxVal::Val(Value::Str("XNAS:ALPH".into()))),
+                (
+                    ":listing/key".into(),
+                    TxVal::Val(Value::Str("XNAS:ALPH".into())),
+                ),
                 (":listing/instrument".into(), TxVal::TempRef("eq".into())),
-                (":listing/mic".into(), TxVal::Val(Value::Keyword(":XNAS".into()))),
-                (":listing/ticker".into(), TxVal::Val(Value::Str("ALPH".into()))),
+                (
+                    ":listing/mic".into(),
+                    TxVal::Val(Value::Keyword(":XNAS".into())),
+                ),
+                (
+                    ":listing/ticker".into(),
+                    TxVal::Val(Value::Str("ALPH".into())),
+                ),
             ],
         ),
         TxItem::AssertRef(
             EntityRef::New,
             vec![
-                (":listing/key".into(), TxVal::Val(Value::Str("XCBO:ALPH26C100".into()))),
+                (
+                    ":listing/key".into(),
+                    TxVal::Val(Value::Str("XCBO:ALPH26C100".into())),
+                ),
                 (":listing/instrument".into(), TxVal::TempRef("opt".into())),
-                (":listing/mic".into(), TxVal::Val(Value::Keyword(":XCBO".into()))),
-                (":listing/ticker".into(), TxVal::Val(Value::Str("ALPH26C100".into()))),
+                (
+                    ":listing/mic".into(),
+                    TxVal::Val(Value::Keyword(":XCBO".into())),
+                ),
+                (
+                    ":listing/ticker".into(),
+                    TxVal::Val(Value::Str("ALPH26C100".into())),
+                ),
             ],
         ),
     ])
@@ -188,32 +230,74 @@ fn test_4_1_ipo_when_issued_to_active() {
             TxItem::AssertRef(
                 EntityRef::TempId("inst-new".into()),
                 vec![
-                    (":instrument/perm-id".into(), TxVal::Val(Value::Str("PERM-2026-9901".into()))),
-                    (":instrument/lifecycle-state".into(), TxVal::Val(Value::Keyword(":when-issued".into()))),
-                    (":instrument/asset-class".into(), TxVal::Val(Value::Keyword(":equity".into()))),
-                    (":instrument/name".into(), TxVal::Val(Value::Str("NovaAI Holdings Inc.".into()))),
-                    (":instrument/current-version".into(), TxVal::TempRef("ver-wi".into())),
+                    (
+                        ":instrument/perm-id".into(),
+                        TxVal::Val(Value::Str("PERM-2026-9901".into())),
+                    ),
+                    (
+                        ":instrument/lifecycle-state".into(),
+                        TxVal::Val(Value::Keyword(":when-issued".into())),
+                    ),
+                    (
+                        ":instrument/asset-class".into(),
+                        TxVal::Val(Value::Keyword(":equity".into())),
+                    ),
+                    (
+                        ":instrument/name".into(),
+                        TxVal::Val(Value::Str("NovaAI Holdings Inc.".into())),
+                    ),
+                    (
+                        ":instrument/current-version".into(),
+                        TxVal::TempRef("ver-wi".into()),
+                    ),
                 ],
             ),
             TxItem::AssertRef(
                 EntityRef::TempId("ver-wi".into()),
                 vec![
                     (":ver/instrument".into(), TxVal::TempRef("inst-new".into())),
-                    (":ver/status".into(), TxVal::Val(Value::Keyword(":when-issued".into()))),
+                    (
+                        ":ver/status".into(),
+                        TxVal::Val(Value::Keyword(":when-issued".into())),
+                    ),
                     (":ver/lot-size".into(), TxVal::Val(Value::I64(1))),
-                    (":ver/valid-from".into(), TxVal::Val(inst("2026-11-19T00:00:00Z"))),
-                    (":ver/valid-to".into(), TxVal::Val(inst("9999-12-31T23:59:59Z"))),
+                    (
+                        ":ver/valid-from".into(),
+                        TxVal::Val(inst("2026-11-19T00:00:00Z")),
+                    ),
+                    (
+                        ":ver/valid-to".into(),
+                        TxVal::Val(inst("9999-12-31T23:59:59Z")),
+                    ),
                 ],
             ),
             TxItem::AssertRef(
                 EntityRef::TempId("map-wi".into()),
                 vec![
-                    (":id-map/instrument".into(), TxVal::TempRef("inst-new".into())),
-                    (":id-map/scheme".into(), TxVal::Val(Value::Keyword(":exchange-ticker".into()))),
-                    (":id-map/mic".into(), TxVal::Val(Value::Keyword(":XNAS".into()))),
-                    (":id-map/value".into(), TxVal::Val(Value::Str("NVAI.WI".into()))),
-                    (":id-map/valid-from".into(), TxVal::Val(inst("2026-11-19T00:00:00Z"))),
-                    (":id-map/valid-to".into(), TxVal::Val(inst("9999-12-31T23:59:59Z"))),
+                    (
+                        ":id-map/instrument".into(),
+                        TxVal::TempRef("inst-new".into()),
+                    ),
+                    (
+                        ":id-map/scheme".into(),
+                        TxVal::Val(Value::Keyword(":exchange-ticker".into())),
+                    ),
+                    (
+                        ":id-map/mic".into(),
+                        TxVal::Val(Value::Keyword(":XNAS".into())),
+                    ),
+                    (
+                        ":id-map/value".into(),
+                        TxVal::Val(Value::Str("NVAI.WI".into())),
+                    ),
+                    (
+                        ":id-map/valid-from".into(),
+                        TxVal::Val(inst("2026-11-19T00:00:00Z")),
+                    ),
+                    (
+                        ":id-map/valid-to".into(),
+                        TxVal::Val(inst("9999-12-31T23:59:59Z")),
+                    ),
                 ],
             ),
         ])
@@ -232,33 +316,78 @@ fn test_4_1_ipo_when_issued_to_active() {
             vec![(":id-map/valid-to".into(), inst("2026-11-24T00:00:00Z"))],
         ),
         TxItem::AssertRef(
-            EntityRef::LookupRef(":instrument/perm-id".into(), Value::Str("PERM-2026-9901".into())),
+            EntityRef::LookupRef(
+                ":instrument/perm-id".into(),
+                Value::Str("PERM-2026-9901".into()),
+            ),
             vec![
-                (":instrument/lifecycle-state".into(), TxVal::Val(Value::Keyword(":active".into()))),
-                (":instrument/current-version".into(), TxVal::TempRef("ver-live".into())),
+                (
+                    ":instrument/lifecycle-state".into(),
+                    TxVal::Val(Value::Keyword(":active".into())),
+                ),
+                (
+                    ":instrument/current-version".into(),
+                    TxVal::TempRef("ver-live".into()),
+                ),
             ],
         ),
         TxItem::AssertRef(
             EntityRef::TempId("ver-live".into()),
             vec![
-                (":ver/instrument".into(), TxVal::LookupRef(":instrument/perm-id".into(), Value::Str("PERM-2026-9901".into()))),
-                (":ver/status".into(), TxVal::Val(Value::Keyword(":active".into()))),
+                (
+                    ":ver/instrument".into(),
+                    TxVal::LookupRef(
+                        ":instrument/perm-id".into(),
+                        Value::Str("PERM-2026-9901".into()),
+                    ),
+                ),
+                (
+                    ":ver/status".into(),
+                    TxVal::Val(Value::Keyword(":active".into())),
+                ),
                 (":ver/lot-size".into(), TxVal::Val(Value::I64(100))),
                 (":ver/tick-size".into(), TxVal::Val(Value::F64(0.01))),
                 (":ver/ipo-price".into(), TxVal::Val(Value::F64(28.50))),
-                (":ver/valid-from".into(), TxVal::Val(inst("2026-11-24T00:00:00Z"))),
-                (":ver/valid-to".into(), TxVal::Val(inst("9999-12-31T23:59:59Z"))),
+                (
+                    ":ver/valid-from".into(),
+                    TxVal::Val(inst("2026-11-24T00:00:00Z")),
+                ),
+                (
+                    ":ver/valid-to".into(),
+                    TxVal::Val(inst("9999-12-31T23:59:59Z")),
+                ),
             ],
         ),
         TxItem::AssertRef(
             EntityRef::New,
             vec![
-                (":id-map/instrument".into(), TxVal::LookupRef(":instrument/perm-id".into(), Value::Str("PERM-2026-9901".into()))),
-                (":id-map/scheme".into(), TxVal::Val(Value::Keyword(":exchange-ticker".into()))),
-                (":id-map/mic".into(), TxVal::Val(Value::Keyword(":XNAS".into()))),
-                (":id-map/value".into(), TxVal::Val(Value::Str("NVAI".into()))),
-                (":id-map/valid-from".into(), TxVal::Val(inst("2026-11-24T00:00:00Z"))),
-                (":id-map/valid-to".into(), TxVal::Val(inst("9999-12-31T23:59:59Z"))),
+                (
+                    ":id-map/instrument".into(),
+                    TxVal::LookupRef(
+                        ":instrument/perm-id".into(),
+                        Value::Str("PERM-2026-9901".into()),
+                    ),
+                ),
+                (
+                    ":id-map/scheme".into(),
+                    TxVal::Val(Value::Keyword(":exchange-ticker".into())),
+                ),
+                (
+                    ":id-map/mic".into(),
+                    TxVal::Val(Value::Keyword(":XNAS".into())),
+                ),
+                (
+                    ":id-map/value".into(),
+                    TxVal::Val(Value::Str("NVAI".into())),
+                ),
+                (
+                    ":id-map/valid-from".into(),
+                    TxVal::Val(inst("2026-11-24T00:00:00Z")),
+                ),
+                (
+                    ":id-map/valid-to".into(),
+                    TxVal::Val(inst("9999-12-31T23:59:59Z")),
+                ),
             ],
         ),
     ])
@@ -276,14 +405,21 @@ fn test_4_1_ipo_when_issued_to_active() {
                 ],
             ),
         ])
-        .execute_by_lookup(&rtxn, ":instrument/perm-id", &Value::Str("PERM-2026-9901".into()))
+        .execute_by_lookup(
+            &rtxn,
+            ":instrument/perm-id",
+            &Value::Str("PERM-2026-9901".into()),
+        )
         .unwrap()
         .unwrap();
     assert_eq!(
         pulled.get(":instrument/lifecycle-state"),
         Some(&PullValue::Single(Value::Keyword(":active".into())))
     );
-    assert!(matches!(pulled.get(":instrument/current-version"), Some(PullValue::Map(_))));
+    assert!(matches!(
+        pulled.get(":instrument/current-version"),
+        Some(PullValue::Map(_))
+    ));
 }
 
 #[test]
@@ -296,19 +432,37 @@ fn test_4_2_ticker_change_and_symbol_recycling() {
             TxItem::AssertRef(
                 EntityRef::TempId("meta".into()),
                 vec![
-                    (":instrument/perm-id".into(), TxVal::Val(Value::Str("PERM-META".into()))),
-                    (":instrument/name".into(), TxVal::Val(Value::Str("Meta Platforms, Inc.".into()))),
+                    (
+                        ":instrument/perm-id".into(),
+                        TxVal::Val(Value::Str("PERM-META".into())),
+                    ),
+                    (
+                        ":instrument/name".into(),
+                        TxVal::Val(Value::Str("Meta Platforms, Inc.".into())),
+                    ),
                 ],
             ),
             TxItem::AssertRef(
                 EntityRef::TempId("fb-map".into()),
                 vec![
                     (":id-map/instrument".into(), TxVal::TempRef("meta".into())),
-                    (":id-map/scheme".into(), TxVal::Val(Value::Keyword(":exchange-ticker".into()))),
-                    (":id-map/mic".into(), TxVal::Val(Value::Keyword(":XNAS".into()))),
+                    (
+                        ":id-map/scheme".into(),
+                        TxVal::Val(Value::Keyword(":exchange-ticker".into())),
+                    ),
+                    (
+                        ":id-map/mic".into(),
+                        TxVal::Val(Value::Keyword(":XNAS".into())),
+                    ),
                     (":id-map/value".into(), TxVal::Val(Value::Str("FB".into()))),
-                    (":id-map/valid-from".into(), TxVal::Val(inst("2012-05-18T00:00:00Z"))),
-                    (":id-map/valid-to".into(), TxVal::Val(inst("9999-12-31T23:59:59Z"))),
+                    (
+                        ":id-map/valid-from".into(),
+                        TxVal::Val(inst("2012-05-18T00:00:00Z")),
+                    ),
+                    (
+                        ":id-map/valid-to".into(),
+                        TxVal::Val(inst("9999-12-31T23:59:59Z")),
+                    ),
                 ],
             ),
         ])
@@ -324,12 +478,30 @@ fn test_4_2_ticker_change_and_symbol_recycling() {
         TxItem::AssertRef(
             EntityRef::New,
             vec![
-                (":id-map/instrument".into(), TxVal::LookupRef(":instrument/perm-id".into(), Value::Str("PERM-META".into()))),
-                (":id-map/scheme".into(), TxVal::Val(Value::Keyword(":exchange-ticker".into()))),
-                (":id-map/mic".into(), TxVal::Val(Value::Keyword(":XNAS".into()))),
-                (":id-map/value".into(), TxVal::Val(Value::Str("META".into()))),
-                (":id-map/valid-from".into(), TxVal::Val(inst("2022-06-09T00:00:00Z"))),
-                (":id-map/valid-to".into(), TxVal::Val(inst("9999-12-31T23:59:59Z"))),
+                (
+                    ":id-map/instrument".into(),
+                    TxVal::LookupRef(":instrument/perm-id".into(), Value::Str("PERM-META".into())),
+                ),
+                (
+                    ":id-map/scheme".into(),
+                    TxVal::Val(Value::Keyword(":exchange-ticker".into())),
+                ),
+                (
+                    ":id-map/mic".into(),
+                    TxVal::Val(Value::Keyword(":XNAS".into())),
+                ),
+                (
+                    ":id-map/value".into(),
+                    TxVal::Val(Value::Str("META".into())),
+                ),
+                (
+                    ":id-map/valid-from".into(),
+                    TxVal::Val(inst("2022-06-09T00:00:00Z")),
+                ),
+                (
+                    ":id-map/valid-to".into(),
+                    TxVal::Val(inst("9999-12-31T23:59:59Z")),
+                ),
             ],
         ),
     ])
@@ -340,19 +512,40 @@ fn test_4_2_ticker_change_and_symbol_recycling() {
         TxItem::AssertRef(
             EntityRef::TempId("new-etf".into()),
             vec![
-                (":instrument/perm-id".into(), TxVal::Val(Value::Str("PERM-NEW-ETF".into()))),
-                (":instrument/name".into(), TxVal::Val(Value::Str("Fintech Basket ETF".into()))),
+                (
+                    ":instrument/perm-id".into(),
+                    TxVal::Val(Value::Str("PERM-NEW-ETF".into())),
+                ),
+                (
+                    ":instrument/name".into(),
+                    TxVal::Val(Value::Str("Fintech Basket ETF".into())),
+                ),
             ],
         ),
         TxItem::AssertRef(
             EntityRef::New,
             vec![
-                (":id-map/instrument".into(), TxVal::TempRef("new-etf".into())),
-                (":id-map/scheme".into(), TxVal::Val(Value::Keyword(":exchange-ticker".into()))),
-                (":id-map/mic".into(), TxVal::Val(Value::Keyword(":XNAS".into()))),
+                (
+                    ":id-map/instrument".into(),
+                    TxVal::TempRef("new-etf".into()),
+                ),
+                (
+                    ":id-map/scheme".into(),
+                    TxVal::Val(Value::Keyword(":exchange-ticker".into())),
+                ),
+                (
+                    ":id-map/mic".into(),
+                    TxVal::Val(Value::Keyword(":XNAS".into())),
+                ),
                 (":id-map/value".into(), TxVal::Val(Value::Str("FB".into()))),
-                (":id-map/valid-from".into(), TxVal::Val(inst("2023-01-15T00:00:00Z"))),
-                (":id-map/valid-to".into(), TxVal::Val(inst("9999-12-31T23:59:59Z"))),
+                (
+                    ":id-map/valid-from".into(),
+                    TxVal::Val(inst("2023-01-15T00:00:00Z")),
+                ),
+                (
+                    ":id-map/valid-to".into(),
+                    TxVal::Val(inst("9999-12-31T23:59:59Z")),
+                ),
             ],
         ),
     ])
@@ -425,22 +618,40 @@ fn test_4_3_ma_lineage_and_4_4_vendor_reconciliation() {
         TxItem::AssertRef(
             EntityRef::TempId("a".into()),
             vec![
-                (":instrument/perm-id".into(), TxVal::Val(Value::Str("PERM-A".into()))),
-                (":instrument/lifecycle-state".into(), TxVal::Val(Value::Keyword(":active".into()))),
+                (
+                    ":instrument/perm-id".into(),
+                    TxVal::Val(Value::Str("PERM-A".into())),
+                ),
+                (
+                    ":instrument/lifecycle-state".into(),
+                    TxVal::Val(Value::Keyword(":active".into())),
+                ),
             ],
         ),
         TxItem::AssertRef(
             EntityRef::TempId("b".into()),
             vec![
-                (":instrument/perm-id".into(), TxVal::Val(Value::Str("PERM-B".into()))),
-                (":instrument/lifecycle-state".into(), TxVal::Val(Value::Keyword(":delisted".into()))),
+                (
+                    ":instrument/perm-id".into(),
+                    TxVal::Val(Value::Str("PERM-B".into())),
+                ),
+                (
+                    ":instrument/lifecycle-state".into(),
+                    TxVal::Val(Value::Keyword(":delisted".into())),
+                ),
             ],
         ),
         TxItem::AssertRef(
             EntityRef::TempId("c".into()),
             vec![
-                (":instrument/perm-id".into(), TxVal::Val(Value::Str("PERM-C".into()))),
-                (":instrument/lifecycle-state".into(), TxVal::Val(Value::Keyword(":delisted".into()))),
+                (
+                    ":instrument/perm-id".into(),
+                    TxVal::Val(Value::Str("PERM-C".into())),
+                ),
+                (
+                    ":instrument/lifecycle-state".into(),
+                    TxVal::Val(Value::Keyword(":delisted".into())),
+                ),
             ],
         ),
         TxItem::AssertRef(
@@ -462,14 +673,26 @@ fn test_4_3_ma_lineage_and_4_4_vendor_reconciliation() {
         // Vendor claims (4.4)
         TxItem::AssertRef(
             EntityRef::TempId("p1001".into()),
-            vec![(":instrument/perm-id".into(), TxVal::Val(Value::Str("PERM-1001".into())))],
+            vec![(
+                ":instrument/perm-id".into(),
+                TxVal::Val(Value::Str("PERM-1001".into())),
+            )],
         ),
         TxItem::AssertRef(
             EntityRef::New,
             vec![
-                (":claim/key".into(), TxVal::Val(Value::Str("exchange:ticker:PERM-1001".into()))),
-                (":claim/vendor".into(), TxVal::Val(Value::Keyword(":exchange".into()))),
-                (":claim/scheme".into(), TxVal::Val(Value::Keyword(":ticker".into()))),
+                (
+                    ":claim/key".into(),
+                    TxVal::Val(Value::Str("exchange:ticker:PERM-1001".into())),
+                ),
+                (
+                    ":claim/vendor".into(),
+                    TxVal::Val(Value::Keyword(":exchange".into())),
+                ),
+                (
+                    ":claim/scheme".into(),
+                    TxVal::Val(Value::Keyword(":ticker".into())),
+                ),
                 (":claim/value".into(), TxVal::Val(Value::Str("NEWX".into()))),
                 (":claim/instrument".into(), TxVal::TempRef("p1001".into())),
             ],
@@ -477,9 +700,18 @@ fn test_4_3_ma_lineage_and_4_4_vendor_reconciliation() {
         TxItem::AssertRef(
             EntityRef::New,
             vec![
-                (":claim/key".into(), TxVal::Val(Value::Str("bloomberg:ticker:PERM-1001".into()))),
-                (":claim/vendor".into(), TxVal::Val(Value::Keyword(":bloomberg".into()))),
-                (":claim/scheme".into(), TxVal::Val(Value::Keyword(":ticker".into()))),
+                (
+                    ":claim/key".into(),
+                    TxVal::Val(Value::Str("bloomberg:ticker:PERM-1001".into())),
+                ),
+                (
+                    ":claim/vendor".into(),
+                    TxVal::Val(Value::Keyword(":bloomberg".into())),
+                ),
+                (
+                    ":claim/scheme".into(),
+                    TxVal::Val(Value::Keyword(":ticker".into())),
+                ),
                 (":claim/value".into(), TxVal::Val(Value::Str("NEWX".into()))),
                 (":claim/instrument".into(), TxVal::TempRef("p1001".into())),
             ],
@@ -487,9 +719,18 @@ fn test_4_3_ma_lineage_and_4_4_vendor_reconciliation() {
         TxItem::AssertRef(
             EntityRef::New,
             vec![
-                (":claim/key".into(), TxVal::Val(Value::Str("refinitiv:ticker:PERM-1001".into()))),
-                (":claim/vendor".into(), TxVal::Val(Value::Keyword(":refinitiv".into()))),
-                (":claim/scheme".into(), TxVal::Val(Value::Keyword(":ticker".into()))),
+                (
+                    ":claim/key".into(),
+                    TxVal::Val(Value::Str("refinitiv:ticker:PERM-1001".into())),
+                ),
+                (
+                    ":claim/vendor".into(),
+                    TxVal::Val(Value::Keyword(":refinitiv".into())),
+                ),
+                (
+                    ":claim/scheme".into(),
+                    TxVal::Val(Value::Keyword(":ticker".into())),
+                ),
                 (":claim/value".into(), TxVal::Val(Value::Str("OLDX".into()))),
                 (":claim/instrument".into(), TxVal::TempRef("p1001".into())),
             ],
@@ -585,7 +826,10 @@ fn test_4_3_ma_lineage_and_4_4_vendor_reconciliation() {
         let out = pq
             .execute(&rtxn, &[Value::Str("bloomberg:ticker:PERM-1001".into())])
             .unwrap();
-        assert_eq!(out, QueryResult::Scalar(Some(Value::Str("PERM-1001".into()))));
+        assert_eq!(
+            out,
+            QueryResult::Scalar(Some(Value::Str("PERM-1001".into())))
+        );
     }
     let avg_us = t0.elapsed().as_nanos() as f64 / 500.0 / 1000.0;
     assert!(avg_us < 250.0, "PreparedQuery avg_us too high: {}", avg_us);

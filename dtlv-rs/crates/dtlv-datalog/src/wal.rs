@@ -11,7 +11,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Read, Write};
 use std::path::Path;
 
-use dtlv_codec::{crc32, decode_value, encode_value, Value};
+use dtlv_codec::{Value, crc32, decode_value, encode_value};
 
 use crate::{EntityRef, PatchOp, PathSeg, TxItem, TxVal};
 
@@ -369,7 +369,11 @@ const ABORT_COUNT: u32 = u32::MAX;
 
 /// Drops aborted transactions. Their records stay in the log but are never applied.
 fn committed(records: &[Record]) -> Vec<(u64, Vec<TxItem>)> {
-    let aborted: std::collections::HashSet<u64> = records.iter().filter(|r| r.1.is_none()).map(|r| r.0).collect();
+    let aborted: std::collections::HashSet<u64> = records
+        .iter()
+        .filter(|r| r.1.is_none())
+        .map(|r| r.0)
+        .collect();
     records
         .iter()
         .filter(|r| !aborted.contains(&r.0))
@@ -402,7 +406,10 @@ fn read_valid_prefix(path: &Path) -> std::io::Result<(Vec<Record>, u64, u64)> {
         if crc32(&payload) != crc {
             break;
         }
-        let mut r = Reader { buf: &payload, pos: 0 };
+        let mut r = Reader {
+            buf: &payload,
+            pos: 0,
+        };
         let parsed = (|| -> DecodeResult<Record> {
             let lsn = r.u64()?;
             let n = r.u32()?;
@@ -429,7 +436,11 @@ type WalBatch = (u64, Vec<TxItem>);
 impl Wal {
     /// Opens (or creates) the log at `path`, truncating any torn tail. Returns the valid records and the
     /// log, with the next LSN set after both the records and `min_lsn` (the last LSN known to be applied).
-    pub fn open(path: &Path, durability: Durability, min_lsn: u64) -> Result<(Wal, Vec<WalBatch>), crate::DatalogError> {
+    pub fn open(
+        path: &Path,
+        durability: Durability,
+        min_lsn: u64,
+    ) -> Result<(Wal, Vec<WalBatch>), crate::DatalogError> {
         let (records, valid, file_len) = if path.exists() {
             read_valid_prefix(path).map_err(|e| crate::DatalogError::Wal(e.to_string()))?
         } else {
@@ -447,7 +458,14 @@ impl Wal {
         }
         let last = records.iter().map(|r| r.0).max().unwrap_or(0);
         let next_lsn = last.max(min_lsn) + 1;
-        Ok((Wal { file, durability, next_lsn }, committed(&records)))
+        Ok((
+            Wal {
+                file,
+                durability,
+                next_lsn,
+            },
+            committed(&records),
+        ))
     }
 
     /// Appends one transaction and returns its LSN.
@@ -476,7 +494,9 @@ impl Wal {
     pub fn append_abort(&mut self, lsn: u64) -> Result<(), crate::DatalogError> {
         #[cfg(test)]
         if FAIL_NEXT_ABORT.with(|c| c.replace(false)) {
-            return Err(crate::DatalogError::Wal("injected wal abort failure".into()));
+            return Err(crate::DatalogError::Wal(
+                "injected wal abort failure".into(),
+            ));
         }
         let mut payload = Vec::with_capacity(12);
         payload.extend_from_slice(&lsn.to_be_bytes());
@@ -495,7 +515,9 @@ impl Wal {
 
     /// Forces appended records to disk (the relaxed profile's durability point).
     pub fn sync(&mut self) -> Result<(), crate::DatalogError> {
-        self.file.sync_data().map_err(|e| crate::DatalogError::Wal(e.to_string()))
+        self.file
+            .sync_data()
+            .map_err(|e| crate::DatalogError::Wal(e.to_string()))
     }
 
     /// Drops all records. Call only after the data they describe is durable in the store.
@@ -509,7 +531,8 @@ impl Wal {
 
 /// Reads the valid records of a log file without changing it.
 pub fn read_records(path: &Path) -> Result<Vec<(u64, Vec<TxItem>)>, crate::DatalogError> {
-    let (records, _, _) = read_valid_prefix(path).map_err(|e| crate::DatalogError::Wal(e.to_string()))?;
+    let (records, _, _) =
+        read_valid_prefix(path).map_err(|e| crate::DatalogError::Wal(e.to_string()))?;
     Ok(committed(&records))
 }
 
@@ -526,7 +549,11 @@ mod tests {
     use tempfile::tempdir;
 
     fn schema() -> Vec<AttrSpec> {
-        vec![AttrSpec::new(":w/name").unique_identity(), AttrSpec::new(":w/n"), AttrSpec::new(":w/tags").many()]
+        vec![
+            AttrSpec::new(":w/name").unique_identity(),
+            AttrSpec::new(":w/n"),
+            AttrSpec::new(":w/tags").many(),
+        ]
     }
 
     fn name(s: &str) -> (String, Value) {
@@ -535,12 +562,15 @@ mod tests {
 
     fn lookup(conn: &Conn, s: &str) -> Option<u64> {
         let rtxn = conn.read_txn().unwrap();
-        conn.lookup_entity_by_av(&rtxn, ":w/name", &Value::Str(s.into())).unwrap()
+        conn.lookup_entity_by_av(&rtxn, ":w/name", &Value::Str(s.into()))
+            .unwrap()
     }
 
     fn count_entities(conn: &Conn) -> usize {
         let rtxn = conn.read_txn().unwrap();
-        conn.search_datoms(&rtxn, None, Some(":w/name"), None).unwrap().len()
+        conn.search_datoms(&rtxn, None, Some(":w/name"), None)
+            .unwrap()
+            .len()
     }
 
     #[test]
@@ -548,17 +578,22 @@ mod tests {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db");
         let conn = Conn::open_wal(&db, dir.path(), schema(), Durability::Strict).unwrap();
-        conn.transact(&[TxItem::Assert(None, vec![name("A")])]).unwrap();
+        conn.transact(&[TxItem::Assert(None, vec![name("A")])])
+            .unwrap();
         drop(conn);
 
         // Simulate a crash after the log append but before the store commit: the record is only in the log.
         let (mut log, _) = Wal::open(&dir.path().join("wal.log"), Durability::Strict, 1).unwrap();
-        log.append(&[TxItem::Assert(None, vec![name("B")])]).unwrap();
+        log.append(&[TxItem::Assert(None, vec![name("B")])])
+            .unwrap();
         drop(log);
 
         let conn = Conn::open_wal(&db, dir.path(), schema(), Durability::Strict).unwrap();
         assert!(lookup(&conn, "A").is_some());
-        assert!(lookup(&conn, "B").is_some(), "logged-but-uncommitted write was not replayed");
+        assert!(
+            lookup(&conn, "B").is_some(),
+            "logged-but-uncommitted write was not replayed"
+        );
         assert_eq!(conn.applied_lsn().unwrap(), 2);
     }
 
@@ -567,17 +602,23 @@ mod tests {
         let dir = tempdir().unwrap();
         let db = dir.path().join("db");
         let conn = Conn::open_wal(&db, dir.path(), schema(), Durability::Strict).unwrap();
-        conn.transact(&[TxItem::Assert(None, vec![name("A")])]).unwrap();
+        conn.transact(&[TxItem::Assert(None, vec![name("A")])])
+            .unwrap();
         drop(conn);
 
         // A logged transaction whose store commit failed: appended, then marked aborted.
         let (mut log, _) = Wal::open(&dir.path().join("wal.log"), Durability::Strict, 1).unwrap();
-        let lsn = log.append(&[TxItem::Assert(None, vec![name("Ghost")])]).unwrap();
+        let lsn = log
+            .append(&[TxItem::Assert(None, vec![name("Ghost")])])
+            .unwrap();
         log.append_abort(lsn).unwrap();
         drop(log);
 
         let conn = Conn::open_wal(&db, dir.path(), schema(), Durability::Strict).unwrap();
-        assert!(lookup(&conn, "Ghost").is_none(), "aborted transaction was replayed");
+        assert!(
+            lookup(&conn, "Ghost").is_none(),
+            "aborted transaction was replayed"
+        );
         assert!(lookup(&conn, "A").is_some());
         assert_eq!(read_records(&dir.path().join("wal.log")).unwrap().len(), 1);
     }
@@ -588,8 +629,10 @@ mod tests {
         let db = dir.path().join("db");
         {
             let conn = Conn::open_wal(&db, dir.path(), schema(), Durability::Strict).unwrap();
-            conn.transact(&[TxItem::Assert(None, vec![name("A")])]).unwrap();
-            conn.transact(&[TxItem::Assert(None, vec![name("B")])]).unwrap();
+            conn.transact(&[TxItem::Assert(None, vec![name("A")])])
+                .unwrap();
+            conn.transact(&[TxItem::Assert(None, vec![name("B")])])
+                .unwrap();
         }
         for _ in 0..2 {
             let conn = Conn::open_wal(&db, dir.path(), schema(), Durability::Strict).unwrap();
@@ -603,15 +646,26 @@ mod tests {
         let db = dir.path().join("db");
         {
             let conn = Conn::open_wal(&db, dir.path(), schema(), Durability::Strict).unwrap();
-            conn.transact(&[TxItem::Assert(None, vec![name("A")])]).unwrap();
+            conn.transact(&[TxItem::Assert(None, vec![name("A")])])
+                .unwrap();
         }
         let log_path = dir.path().join("wal.log");
         let valid_len = std::fs::metadata(&log_path).unwrap().len();
-        std::fs::OpenOptions::new().append(true).open(&log_path).unwrap().write_all(&[9, 0, 0, 0, 1, 2]).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log_path)
+            .unwrap()
+            .write_all(&[9, 0, 0, 0, 1, 2])
+            .unwrap();
 
         let conn = Conn::open_wal(&db, dir.path(), schema(), Durability::Strict).unwrap();
-        assert_eq!(std::fs::metadata(&log_path).unwrap().len(), valid_len, "garbage tail not truncated");
-        conn.transact(&[TxItem::Assert(None, vec![name("C")])]).unwrap();
+        assert_eq!(
+            std::fs::metadata(&log_path).unwrap().len(),
+            valid_len,
+            "garbage tail not truncated"
+        );
+        conn.transact(&[TxItem::Assert(None, vec![name("C")])])
+            .unwrap();
         assert_eq!(read_records(&log_path).unwrap().len(), 2);
     }
 
@@ -621,14 +675,16 @@ mod tests {
         let db = dir.path().join("db");
         let log_path = dir.path().join("wal.log");
         let conn = Conn::open_wal(&db, dir.path(), schema(), Durability::Relaxed).unwrap();
-        conn.transact(&[TxItem::Assert(None, vec![name("A")])]).unwrap();
+        conn.transact(&[TxItem::Assert(None, vec![name("A")])])
+            .unwrap();
         conn.sync_wal().unwrap();
         conn.checkpoint().unwrap();
         assert_eq!(std::fs::metadata(&log_path).unwrap().len(), 0);
         drop(conn);
 
         let conn = Conn::open_wal(&db, dir.path(), schema(), Durability::Relaxed).unwrap();
-        conn.transact(&[TxItem::Assert(None, vec![name("B")])]).unwrap();
+        conn.transact(&[TxItem::Assert(None, vec![name("B")])])
+            .unwrap();
         let recs = read_records(&log_path).unwrap();
         assert_eq!(recs.len(), 1);
         assert!(recs[0].0 > 1, "lsn reused after checkpoint: {}", recs[0].0);
@@ -640,9 +696,16 @@ mod tests {
         let db = dir.path().join("db");
         let mut conn = Conn::open_wal(&db, dir.path(), schema(), Durability::Strict).unwrap();
         conn.register_tx_fn(":w/add", |_view, args| {
-            Ok(vec![TxItem::Assert(None, vec![(":w/name".into(), args[0].clone())])])
+            Ok(vec![TxItem::Assert(
+                None,
+                vec![(":w/name".into(), args[0].clone())],
+            )])
         });
-        conn.transact(&[TxItem::Call(":w/add".into(), vec![Value::Str("Via".into())])]).unwrap();
+        conn.transact(&[TxItem::Call(
+            ":w/add".into(),
+            vec![Value::Str("Via".into())],
+        )])
+        .unwrap();
         drop(conn);
 
         let recs = read_records(&dir.path().join("wal.log")).unwrap();
@@ -660,14 +723,26 @@ mod tests {
         let dir = tempdir().unwrap();
         let log_path = dir.path().join("wal.log");
         let items = vec![
-            TxItem::Assert(Some(7), vec![(":w/n".into(), Value::I64(-3)), (":w/tags".into(), Value::Bool(true))]),
+            TxItem::Assert(
+                Some(7),
+                vec![
+                    (":w/n".into(), Value::I64(-3)),
+                    (":w/tags".into(), Value::Bool(true)),
+                ],
+            ),
             TxItem::AssertRef(
                 EntityRef::TempId("t".into()),
-                vec![(":w/n".into(), TxVal::Val(Value::F64(2.5))), (":w/n".into(), TxVal::TempRef("u".into()))],
+                vec![
+                    (":w/n".into(), TxVal::Val(Value::F64(2.5))),
+                    (":w/n".into(), TxVal::TempRef("u".into())),
+                ],
             ),
             TxItem::AssertRef(
                 EntityRef::LookupRef(":w/name".into(), Value::Str("A".into())),
-                vec![(":w/n".into(), TxVal::LookupRef(":w/name".into(), Value::Str("B".into())))],
+                vec![(
+                    ":w/n".into(),
+                    TxVal::LookupRef(":w/name".into(), Value::Str("B".into())),
+                )],
             ),
             TxItem::AssertRef(EntityRef::Id(4), vec![]),
             TxItem::AssertRef(EntityRef::New, vec![]),
@@ -679,7 +754,10 @@ mod tests {
                 11,
                 ":w/doc".into(),
                 vec![
-                    PatchOp::Set(vec![PathSeg::Key("a".into()), PathSeg::Index(2)], serde_json::json!({"x": [1, null]})),
+                    PatchOp::Set(
+                        vec![PathSeg::Key("a".into()), PathSeg::Index(2)],
+                        serde_json::json!({"x": [1, null]}),
+                    ),
                     PatchOp::Unset(vec![PathSeg::Key("b".into())]),
                     PatchOp::Conj(vec![], serde_json::json!("c")),
                     PatchOp::Merge(vec![], serde_json::json!({"m": 1})),
