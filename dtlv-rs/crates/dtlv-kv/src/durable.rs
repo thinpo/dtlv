@@ -7,9 +7,11 @@
 //! Recovery stops at the first short or corrupt record and truncates the file there.
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+use dtlv_codec::crc32;
 
 use crate::{KvError, KvStore, RawDb};
 
@@ -28,17 +30,6 @@ pub enum Op {
 
 const APPLIED_KEY: &[u8] = b"__applied_lsn";
 const META_TABLE: &str = "__wal_meta";
-
-fn crc32(data: &[u8]) -> u32 {
-    let mut c = !0u32;
-    for &b in data {
-        c ^= b as u32;
-        for _ in 0..8 {
-            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
-        }
-    }
-    !c
-}
 
 fn put(out: &mut Vec<u8>, b: &[u8]) {
     out.extend_from_slice(&(b.len() as u32).to_be_bytes());
@@ -100,7 +91,7 @@ fn decode_payload(p: &[u8]) -> Option<(u64, Vec<Op>)> {
     let mut c = Cursor { buf: p, pos: 0 };
     let lsn = u64::from_be_bytes(c.take(8)?.try_into().ok()?);
     let n = c.u32()?;
-    let mut ops = Vec::with_capacity(n as usize);
+    let mut ops = Vec::with_capacity((n as usize).min(c.buf.len() - c.pos));
     for _ in 0..n {
         let table = String::from_utf8(c.bytes()?.to_vec()).ok()?;
         let op = match c.u8()? {
@@ -113,24 +104,41 @@ fn decode_payload(p: &[u8]) -> Option<(u64, Vec<Op>)> {
     Some((lsn, ops))
 }
 
-/// Parses the valid prefix of a log: `(lsn, ops)` per committed-or-not record, and the prefix length.
-fn parse(bytes: &[u8]) -> (Vec<(u64, Vec<Op>)>, usize) {
+type OpBatch = (u64, Vec<Op>);
+
+/// Streams the valid prefix of a log file, returning `(lsn, ops)` records, the valid prefix byte length,
+/// and the total file length.
+fn read_valid_prefix(path: &Path) -> std::io::Result<(Vec<OpBatch>, u64, u64)> {
+    let f = File::open(path)?;
+    let file_len = f.metadata()?.len();
+    let mut reader = BufReader::new(f);
     let mut out = Vec::new();
-    let mut pos = 0;
-    while bytes.len() - pos >= 8 {
-        let len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
-        let crc = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap());
-        let start = pos + 8;
-        if bytes.len() - start < len || crc32(&bytes[start..start + len]) != crc {
+    let mut pos = 0u64;
+    let mut hdr = [0u8; 8];
+    let mut payload = Vec::new();
+    while file_len.saturating_sub(pos) >= 8 {
+        if reader.read_exact(&mut hdr).is_err() {
             break;
         }
-        match decode_payload(&bytes[start..start + len]) {
+        let len = u32::from_le_bytes(hdr[0..4].try_into().unwrap()) as u64;
+        let crc = u32::from_le_bytes(hdr[4..8].try_into().unwrap());
+        if len > file_len - pos - 8 {
+            break;
+        }
+        payload.resize(len as usize, 0);
+        if reader.read_exact(&mut payload).is_err() {
+            break;
+        }
+        if crc32(&payload) != crc {
+            break;
+        }
+        match decode_payload(&payload) {
             Some(rec) => out.push(rec),
             None => break,
         }
-        pos = start + len;
+        pos += 8 + len;
     }
-    (out, pos)
+    Ok((out, pos, file_len))
 }
 
 fn io(e: std::io::Error) -> KvError {
@@ -166,14 +174,14 @@ impl DurableKv {
                 _ => 0,
             }
         };
-        let mut bytes = Vec::new();
-        if log_path.exists() {
-            File::open(&log_path).and_then(|mut f| f.read_to_end(&mut bytes)).map_err(io)?;
-        }
-        let (records, valid) = parse(&bytes);
+        let (records, valid, file_len) = if log_path.exists() {
+            read_valid_prefix(&log_path).map_err(io)?
+        } else {
+            (Vec::new(), 0, 0)
+        };
         let file = OpenOptions::new().create(true).append(true).open(&log_path).map_err(io)?;
-        if valid < bytes.len() {
-            file.set_len(valid as u64).and_then(|_| file.sync_all()).map_err(io)?;
+        if valid < file_len {
+            file.set_len(valid).and_then(|_| file.sync_all()).map_err(io)?;
         }
         let last = records.iter().map(|r| r.0).max().unwrap_or(0);
         let kv = DurableKv {
@@ -253,9 +261,7 @@ impl DurableKv {
 
     /// Records in the log that the store has not yet checkpointed (for inspection and tests).
     pub fn log_records(&self) -> Result<Vec<(u64, Vec<Op>)>, KvError> {
-        let mut bytes = Vec::new();
-        File::open(&self.log_path).and_then(|mut f| f.read_to_end(&mut bytes)).map_err(io)?;
-        Ok(parse(&bytes).0)
+        Ok(read_valid_prefix(&self.log_path).map_err(io)?.0)
     }
 }
 

@@ -149,12 +149,12 @@ impl Hnsw {
         }
     }
 
-    /// Keeps the `m_max` neighbors of `node` closest to it.
+    /// Keeps the `m_max` neighbors of `node` closest to it without cloning `vecs`.
     fn prune(&mut self, node: u32, lc: usize, m_max: usize) {
-        let base = self.vecs[node as usize].clone();
+        let base = &self.vecs[node as usize];
         let mut scored: Vec<(Dist, u32)> = self.links[node as usize][lc]
             .iter()
-            .map(|&n| (Dist(compute_distance(self.metric, &base, &self.vecs[n as usize])), n))
+            .map(|&n| (Dist(compute_distance(self.metric, base, &self.vecs[n as usize])), n))
             .collect();
         scored.sort();
         scored.truncate(m_max);

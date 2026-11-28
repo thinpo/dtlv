@@ -58,7 +58,13 @@ fn tokenize_edn(input: &str) -> Result<Vec<String>, ParseError> {
             while i < chars.len() {
                 let ch = chars[i];
                 if ch == '\\' && i + 1 < chars.len() {
-                    s.push(chars[i + 1]);
+                    let esc = match chars[i + 1] {
+                        'n' => '\n',
+                        'r' => '\r',
+                        't' => '\t',
+                        other => other,
+                    };
+                    s.push(esc);
                     i += 2;
                 } else if ch == '"' {
                     s.push('"');
@@ -80,6 +86,7 @@ fn tokenize_edn(input: &str) -> Result<Vec<String>, ParseError> {
         while i < chars.len()
             && !chars[i].is_whitespace()
             && chars[i] != ','
+            && chars[i] != ';'
             && !matches!(chars[i], '[' | ']' | '(' | ')' | '{' | '}')
         {
             atom.push(chars[i]);
@@ -183,7 +190,11 @@ fn parse_edn_tokens(tokens: &[String], pos: &mut usize) -> Result<Edn, ParseErro
 pub fn parse_edn(input: &str) -> Result<Edn, ParseError> {
     let tokens = tokenize_edn(input)?;
     let mut pos = 0;
-    parse_edn_tokens(&tokens, &mut pos)
+    let val = parse_edn_tokens(&tokens, &mut pos)?;
+    if pos < tokens.len() {
+        return Err(ParseError::UnexpectedToken(tokens[pos].clone()));
+    }
+    Ok(val)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -334,10 +345,10 @@ fn edn_to_term(edn: &Edn, in_map: Option<&HashMap<String, Value>>) -> Result<Exp
     match edn {
         Edn::Symbol(s) if s == "_" => Ok(ExprTerm::Wildcard),
         Edn::Symbol(s) if s.starts_with('?') => {
-            if let Some(m) = in_map {
-                if let Some(v) = m.get(s) {
-                    return Ok(ExprTerm::Val(v.clone()));
-                }
+            if let Some(m) = in_map
+                && let Some(v) = m.get(s)
+            {
+                return Ok(ExprTerm::Val(v.clone()));
             }
             Ok(ExprTerm::Var(s.clone()))
         }
@@ -380,14 +391,13 @@ pub fn like_pattern_valid(pattern: &str, escape: char) -> bool {
 }
 
 fn parse_escape(opts: &Edn) -> Result<char, ParseError> {
-    if let Edn::Map(pairs) = opts {
-        if let [(Edn::Keyword(k), Edn::Str(v))] = pairs.as_slice() {
-            if k == ":escape" {
-                let mut it = v.chars();
-                if let (Some(c), None) = (it.next(), it.next()) {
-                    return Ok(c);
-                }
-            }
+    if let Edn::Map(pairs) = opts
+        && let [(Edn::Keyword(k), Edn::Str(v))] = pairs.as_slice()
+        && k == ":escape"
+    {
+        let mut it = v.chars();
+        if let (Some(c), None) = (it.next(), it.next()) {
+            return Ok(c);
         }
     }
     Err(ParseError::InvalidQuery("like options must be {:escape \"c\"}".into()))
@@ -656,10 +666,10 @@ fn parse_clause(edn: &Edn, in_map: Option<&HashMap<String, Value>>) -> Result<Cl
                     }
                     let lhs = edn_to_term(&inner[1], in_map)?;
                     let rhs = edn_to_term(&inner[2], in_map)?;
-                    if let (CmpOp::Like(esc) | CmpOp::NotLike(esc), ExprTerm::Val(Value::Str(pat))) = (cmp, &rhs) {
-                        if !like_pattern_valid(pat, esc) {
-                            return Err(ParseError::InvalidQuery(format!("invalid like pattern: {pat}")));
-                        }
+                    if let (CmpOp::Like(esc) | CmpOp::NotLike(esc), ExprTerm::Val(Value::Str(pat))) = (cmp, &rhs)
+                        && !like_pattern_valid(pat, esc)
+                    {
+                        return Err(ParseError::InvalidQuery(format!("invalid like pattern: {pat}")));
                     }
                     return Ok(Clause::Pred(cmp, lhs, rhs));
                 }
@@ -838,11 +848,11 @@ fn parse_find_items(items: &[Edn], find: &mut Vec<FindElem>, find_spec: &mut Fin
         return Ok(());
     }
     for item in items {
-        if let Edn::Symbol(s) = item {
-            if s == "." {
-                *find_spec = FindSpec::Scalar;
-                continue;
-            }
+        if let Edn::Symbol(s) = item
+            && s == "."
+        {
+            *find_spec = FindSpec::Scalar;
+            continue;
         }
         if let Edn::Vec(v) = item {
             if v.last() == Some(&Edn::Symbol("...".into())) && v.len() == 2 {
@@ -883,25 +893,25 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
             let mut find_edns = Vec::new();
             let mut i = 0;
             while i < items.len() {
-                if let Edn::Keyword(kw) = &items[i] {
-                    if matches!(
+                if let Edn::Keyword(kw) = &items[i]
+                    && matches!(
                         kw.as_str(),
                         ":find" | ":in" | ":where" | ":order-by" | ":limit" | ":offset" | ":keys" | ":strs" | ":syms" | ":with"
-                    ) {
-                        section = match kw.as_str() {
-                            ":find" => "find",
-                            ":with" => "with",
-                            ":in" => "in",
-                            ":where" => "where",
-                            ":order-by" => "order-by",
-                            ":limit" => "limit",
-                            ":offset" => "offset",
-                            ":keys" | ":strs" | ":syms" => "keys",
-                            _ => unreachable!(),
-                        };
-                        i += 1;
-                        continue;
-                    }
+                    )
+                {
+                    section = match kw.as_str() {
+                        ":find" => "find",
+                        ":with" => "with",
+                        ":in" => "in",
+                        ":where" => "where",
+                        ":order-by" => "order-by",
+                        ":limit" => "limit",
+                        ":offset" => "offset",
+                        ":keys" | ":strs" | ":syms" => "keys",
+                        _ => unreachable!(),
+                    };
+                    i += 1;
+                    continue;
                 }
                 match section {
                     "find" => find_edns.push(items[i].clone()),
@@ -912,24 +922,38 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
                     }
                     "where" => where_edns.push(items[i].clone()),
                     "with" => {
-                        if let Edn::Symbol(s) = &items[i] {
+                        if let Edn::Symbol(s) = &items[i]
+                            && s.starts_with('?')
+                        {
                             with_vars.push(s.clone());
+                        } else {
+                            return Err(ParseError::InvalidQuery(":with expects ?variables".into()));
                         }
                     }
                     "order-by" => order_by = parse_order_by(&items[i])?,
                     "limit" => {
-                        if let Edn::Int(n) = items[i] {
+                        if let Edn::Int(n) = items[i]
+                            && n >= 0
+                        {
                             limit = Some(n);
+                        } else {
+                            return Err(ParseError::InvalidQuery(":limit expects a non-negative integer".into()));
                         }
                     }
                     "offset" => {
-                        if let Edn::Int(n) = items[i] {
+                        if let Edn::Int(n) = items[i]
+                            && n >= 0
+                        {
                             offset = Some(n);
+                        } else {
+                            return Err(ParseError::InvalidQuery(":offset expects a non-negative integer".into()));
                         }
                     }
                     "keys" => {
                         if let Edn::Symbol(s) = &items[i] {
                             return_keys.get_or_insert_with(Vec::new).push(s.clone());
+                        } else {
+                            return Err(ParseError::InvalidQuery(":keys/:strs/:syms expects symbols".into()));
                         }
                     }
                     _ => return Err(ParseError::InvalidQuery("unexpected token before :find".into())),
@@ -945,65 +969,68 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
                     _ => return Err(ParseError::InvalidQuery("map query keys must be keywords".into())),
                 };
                 match kw.as_str() {
-                    ":find" => {
-                        if let Edn::Vec(items) = v {
-                            parse_find_items(&items, &mut find, &mut find_spec)?;
-                        }
-                    }
-                    ":in" => {
-                        if let Edn::Vec(items) = v {
+                    ":find" => match v {
+                        Edn::Vec(items) => parse_find_items(&items, &mut find, &mut find_spec)?,
+                        _ => return Err(ParseError::InvalidQuery(":find must be a vector".into())),
+                    },
+                    ":in" => match v {
+                        Edn::Vec(items) => {
                             for item in items {
                                 if let Some(b) = parse_in_binding(&item)? {
                                     in_bindings.push(b);
                                 }
                             }
                         }
-                    }
-                    ":where" => {
-                        if let Edn::Vec(items) = v {
-                            where_edns = items;
-                        }
-                    }
+                        _ => return Err(ParseError::InvalidQuery(":in must be a vector".into())),
+                    },
+                    ":where" => match v {
+                        Edn::Vec(items) => where_edns = items,
+                        _ => return Err(ParseError::InvalidQuery(":where must be a vector".into())),
+                    },
                     ":order-by" => order_by = parse_order_by(&v)?,
-                    ":with" => {
-                        if let Edn::Vec(items) = v {
+                    ":with" => match v {
+                        Edn::Vec(items) => {
                             for item in items {
-                                if let Edn::Symbol(s) = item {
-                                    with_vars.push(s);
+                                match item {
+                                    Edn::Symbol(s) if s.starts_with('?') => with_vars.push(s),
+                                    _ => return Err(ParseError::InvalidQuery(":with expects ?variables".into())),
                                 }
                             }
                         }
-                    }
-                    ":limit" => {
-                        if let Edn::Int(n) = v {
-                            limit = Some(n);
-                        } else if let Edn::Vec(items) = v {
-                            if let Some(Edn::Int(n)) = items.first() {
-                                limit = Some(*n);
+                        _ => return Err(ParseError::InvalidQuery(":with must be a vector".into())),
+                    },
+                    ":limit" => match v {
+                        Edn::Int(n) if n >= 0 => limit = Some(n),
+                        Edn::Vec(items) if matches!(items.first(), Some(Edn::Int(n)) if *n >= 0) && items.len() == 1 => {
+                            if let Edn::Int(n) = items[0] {
+                                limit = Some(n);
                             }
                         }
-                    }
-                    ":offset" => {
-                        if let Edn::Int(n) = v {
-                            offset = Some(n);
-                        } else if let Edn::Vec(items) = v {
-                            if let Some(Edn::Int(n)) = items.first() {
-                                offset = Some(*n);
+                        _ => return Err(ParseError::InvalidQuery(":limit expects a non-negative integer".into())),
+                    },
+                    ":offset" => match v {
+                        Edn::Int(n) if n >= 0 => offset = Some(n),
+                        Edn::Vec(items) if matches!(items.first(), Some(Edn::Int(n)) if *n >= 0) && items.len() == 1 => {
+                            if let Edn::Int(n) = items[0] {
+                                offset = Some(n);
                             }
                         }
-                    }
-                    ":keys" | ":strs" | ":syms" => {
-                        if let Edn::Vec(items) = v {
-                            let mut ks = Vec::new();
+                        _ => return Err(ParseError::InvalidQuery(":offset expects a non-negative integer".into())),
+                    },
+                    ":keys" | ":strs" | ":syms" => match v {
+                        Edn::Vec(items) => {
+                            let mut ks = Vec::with_capacity(items.len());
                             for item in items {
-                                if let Edn::Symbol(s) = item {
-                                    ks.push(s);
+                                match item {
+                                    Edn::Symbol(s) => ks.push(s),
+                                    _ => return Err(ParseError::InvalidQuery(":keys/:strs/:syms expects symbols".into())),
                                 }
                             }
                             return_keys = Some(ks);
                         }
-                    }
-                    _ => {}
+                        _ => return Err(ParseError::InvalidQuery(":keys/:strs/:syms must be a vector".into())),
+                    },
+                    other => return Err(ParseError::InvalidQuery(format!("unknown query key: {other}"))),
                 }
             }
         }
@@ -1012,6 +1039,18 @@ fn parse_query_edn(edn: Edn, inputs: Option<&[QueryInput]>) -> Result<ParsedQuer
 
     if find.is_empty() {
         return Err(ParseError::InvalidQuery("missing :find clause".into()));
+    }
+    if find.iter().any(|e| matches!(e, FindElem::Pull(..))) && find.len() > 1 {
+        return Err(ParseError::InvalidQuery("pull in :find cannot be combined with other find elements".into()));
+    }
+    if let Some(ref ks) = return_keys
+        && ks.len() != find.len()
+    {
+        return Err(ParseError::InvalidQuery(format!(
+            ":keys count ({}) does not match :find element count ({})",
+            ks.len(),
+            find.len()
+        )));
     }
 
     let in_vars: Vec<String> = in_bindings.iter().flat_map(|b| b.vars()).collect();
@@ -1111,10 +1150,33 @@ pub fn parse_iso8601_utc_ms(s: &str) -> Option<i64> {
     let year: i64 = d.next()?.parse().ok()?;
     let month: i64 = d.next()?.parse().ok()?;
     let day: i64 = d.next()?.parse().ok()?;
+    if d.next().is_some() {
+        return None;
+    }
     let mut t = time_part.split(':');
     let hour: i64 = t.next()?.parse().ok()?;
     let min: i64 = t.next()?.parse().ok()?;
     let sec: i64 = t.next()?.parse().ok()?;
+    if t.next().is_some() {
+        return None;
+    }
+    if !(1..=12).contains(&month)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&min)
+        || !(0..=59).contains(&sec)
+    {
+        return None;
+    }
+    let is_leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+    let max_day = match month {
+        2 if is_leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=max_day).contains(&day) {
+        return None;
+    }
 
     // Howard Hinnant's civil-from-days inverse (days since 1970-01-01)
     let y = if month <= 2 { year - 1 } else { year };

@@ -77,11 +77,14 @@ pub enum RawDb {
     Mem { name: String },
 }
 
+type KvPair = (Vec<u8>, Vec<u8>);
+type MemTables = HashMap<String, BTreeMap<Vec<u8>, Vec<u8>>>;
+
 pub enum ReadTxn<'a> {
     Lmdb(RoTxn<'a>),
     Sqlite(MutexGuard<'a, Connection>),
     Redb(redb::ReadTransaction),
-    Mem(RwLockReadGuard<'a, HashMap<String, BTreeMap<Vec<u8>, Vec<u8>>>>),
+    Mem(RwLockReadGuard<'a, MemTables>),
 }
 
 pub struct SqliteWriteTxn<'a> {
@@ -98,7 +101,7 @@ impl<'a> Drop for SqliteWriteTxn<'a> {
 }
 
 pub struct MemWriteTxn<'a> {
-    root: &'a RwLock<HashMap<String, BTreeMap<Vec<u8>, Vec<u8>>>>,
+    root: &'a RwLock<MemTables>,
     // Held for the txn's lifetime to serialize writers; readers never take it.
     _writer: MutexGuard<'a, ()>,
     delta: HashMap<String, BTreeMap<Vec<u8>, Option<Vec<u8>>>>,
@@ -107,7 +110,7 @@ pub struct MemWriteTxn<'a> {
 pub enum WriteTxn<'a> {
     Lmdb(RwTxn<'a>),
     Sqlite(SqliteWriteTxn<'a>),
-    Redb(redb::WriteTransaction),
+    Redb(Box<redb::WriteTransaction>),
     Mem(MemWriteTxn<'a>),
 }
 
@@ -439,7 +442,7 @@ impl RawDb {
 
     /// Every entry inside a write transaction, in key order. LMDB rejects an empty prefix scan, so the
     /// whole-DBI read goes through the native iterator there.
-    pub fn iter_rw(&self, txn: &WriteTxn<'_>) -> Result<Vec<(Vec<u8>, Vec<u8>)>, KvError> {
+    pub fn iter_rw(&self, txn: &WriteTxn<'_>) -> Result<Vec<KvPair>, KvError> {
         let mut out = Vec::new();
         match (self, txn) {
             (RawDb::Lmdb(db), WriteTxn::Lmdb(w)) => {
@@ -555,6 +558,199 @@ impl RawDb {
             _ => unreachable!("mismatched RawDb and ReadTxn backend"),
         }
     }
+
+    pub fn is_empty(&self, txn: &ReadTxn<'_>) -> Result<bool, KvError> {
+        match (self, txn) {
+            (RawDb::Lmdb(db), ReadTxn::Lmdb(rtxn)) => Ok(db.is_empty(rtxn)?),
+            (RawDb::Sqlite { table }, ReadTxn::Sqlite(conn)) => {
+                let sql = format!("SELECT NOT EXISTS(SELECT 1 FROM \"{}\" LIMIT 1)", table);
+                let empty: i64 = conn.query_row(&sql, [], |r| r.get(0))?;
+                Ok(empty != 0)
+            }
+            (RawDb::Redb { name }, ReadTxn::Redb(rtxn)) => {
+                let def: TableDefinition<&[u8], &[u8]> = TableDefinition::new(name);
+                let table = rtxn.open_table(def)?;
+                Ok(table.is_empty()?)
+            }
+            (RawDb::Mem { name }, ReadTxn::Mem(guard)) => {
+                Ok(guard.get(name).is_none_or(|m| m.is_empty()))
+            }
+            _ => unreachable!("mismatched RawDb and ReadTxn backend"),
+        }
+    }
+
+    /// Returns the first `(key, value)` whose key begins with `prefix`, without materializing the full scan.
+    pub fn first_by_prefix(
+        &self,
+        txn: &ReadTxn<'_>,
+        prefix: &[u8],
+    ) -> Result<Option<KvPair>, KvError> {
+        match (self, txn) {
+            (RawDb::Lmdb(db), ReadTxn::Lmdb(rtxn)) => match db.prefix_iter(rtxn, prefix)?.next() {
+                Some(res) => {
+                    let (k, v) = res?;
+                    Ok(Some((k.to_vec(), v.to_vec())))
+                }
+                None => Ok(None),
+            },
+            (RawDb::Sqlite { table }, ReadTxn::Sqlite(conn)) => {
+                sqlite_prefix_first(conn, table, prefix)
+            }
+            (RawDb::Redb { name }, ReadTxn::Redb(rtxn)) => {
+                let def: TableDefinition<&[u8], &[u8]> = TableDefinition::new(name);
+                let table = rtxn.open_table(def)?;
+                let (s, e) = prefix_bounds(prefix);
+                let s_ref = match &s {
+                    Bound::Included(v) => Bound::Included(v.as_slice()),
+                    _ => Bound::Unbounded,
+                };
+                let e_ref = match &e {
+                    Bound::Excluded(v) => Bound::Excluded(v.as_slice()),
+                    _ => Bound::Unbounded,
+                };
+                match table.range::<&[u8]>((s_ref, e_ref))?.next() {
+                    Some(res) => {
+                        let (k, v) = res?;
+                        Ok(Some((k.value().to_vec(), v.value().to_vec())))
+                    }
+                    None => Ok(None),
+                }
+            }
+            (RawDb::Mem { name }, ReadTxn::Mem(guard)) => {
+                let Some(map) = guard.get(name) else {
+                    return Ok(None);
+                };
+                let (s, e) = prefix_bounds(prefix);
+                Ok(map
+                    .range::<Vec<u8>, _>((s, e))
+                    .next()
+                    .map(|(k, v)| (k.clone(), v.clone())))
+            }
+            _ => unreachable!("mismatched RawDb and ReadTxn backend"),
+        }
+    }
+
+    /// Returns the first `(key, value)` whose key begins with `prefix` inside a write transaction.
+    pub fn first_by_prefix_rw(
+        &self,
+        txn: &WriteTxn<'_>,
+        prefix: &[u8],
+    ) -> Result<Option<KvPair>, KvError> {
+        match (self, txn) {
+            (RawDb::Lmdb(db), WriteTxn::Lmdb(wtxn)) => match db.prefix_iter(wtxn, prefix)?.next() {
+                Some(res) => {
+                    let (k, v) = res?;
+                    Ok(Some((k.to_vec(), v.to_vec())))
+                }
+                None => Ok(None),
+            },
+            (RawDb::Sqlite { table }, WriteTxn::Sqlite(wtxn)) => {
+                sqlite_prefix_first(&wtxn.conn, table, prefix)
+            }
+            (RawDb::Redb { name }, WriteTxn::Redb(wtxn)) => {
+                let def: TableDefinition<&[u8], &[u8]> = TableDefinition::new(name);
+                let table = wtxn.open_table(def)?;
+                let (s, e) = prefix_bounds(prefix);
+                let s_ref = match &s {
+                    Bound::Included(v) => Bound::Included(v.as_slice()),
+                    _ => Bound::Unbounded,
+                };
+                let e_ref = match &e {
+                    Bound::Excluded(v) => Bound::Excluded(v.as_slice()),
+                    _ => Bound::Unbounded,
+                };
+                match table.range::<&[u8]>((s_ref, e_ref))?.next() {
+                    Some(res) => {
+                        let (k, v) = res?;
+                        Ok(Some((k.value().to_vec(), v.value().to_vec())))
+                    }
+                    None => Ok(None),
+                }
+            }
+            (RawDb::Mem { .. }, WriteTxn::Mem(_)) => {
+                // MemWriteTxn merges delta with root; fall back to prefix_iter_rw.
+                match self.prefix_iter_rw(txn, prefix)?.next() {
+                    Some(res) => {
+                        let (k, v) = res?;
+                        Ok(Some((k.into_owned(), v.into_owned())))
+                    }
+                    None => Ok(None),
+                }
+            }
+            _ => unreachable!("mismatched RawDb and WriteTxn backend"),
+        }
+    }
+
+    /// Counts entries matching `prefix`, stopping once `cap` entries have been seen.
+    pub fn prefix_count_capped(
+        &self,
+        txn: &ReadTxn<'_>,
+        prefix: &[u8],
+        cap: u64,
+    ) -> Result<u64, KvError> {
+        match (self, txn) {
+            (RawDb::Lmdb(db), ReadTxn::Lmdb(rtxn)) => {
+                let mut n = 0u64;
+                for item in db.prefix_iter(rtxn, prefix)? {
+                    item?;
+                    n += 1;
+                    if n >= cap {
+                        break;
+                    }
+                }
+                Ok(n)
+            }
+            (RawDb::Sqlite { table }, ReadTxn::Sqlite(conn)) => {
+                let cap_i = cap.min(i64::MAX as u64) as i64;
+                let cnt: i64 = if let Some(upper) = next_prefix(prefix) {
+                    let sql = format!(
+                        "SELECT COUNT(*) FROM (SELECT 1 FROM \"{}\" WHERE k >= ?1 AND k < ?2 LIMIT ?3)",
+                        table
+                    );
+                    let mut stmt = conn.prepare_cached(&sql)?;
+                    stmt.query_row(params![prefix, upper, cap_i], |r| r.get(0))?
+                } else {
+                    let sql = format!(
+                        "SELECT COUNT(*) FROM (SELECT 1 FROM \"{}\" WHERE k >= ?1 LIMIT ?2)",
+                        table
+                    );
+                    let mut stmt = conn.prepare_cached(&sql)?;
+                    stmt.query_row(params![prefix, cap_i], |r| r.get(0))?
+                };
+                Ok(cnt as u64)
+            }
+            (RawDb::Redb { name }, ReadTxn::Redb(rtxn)) => {
+                let def: TableDefinition<&[u8], &[u8]> = TableDefinition::new(name);
+                let table = rtxn.open_table(def)?;
+                let (s, e) = prefix_bounds(prefix);
+                let s_ref = match &s {
+                    Bound::Included(v) => Bound::Included(v.as_slice()),
+                    _ => Bound::Unbounded,
+                };
+                let e_ref = match &e {
+                    Bound::Excluded(v) => Bound::Excluded(v.as_slice()),
+                    _ => Bound::Unbounded,
+                };
+                let mut n = 0u64;
+                for item in table.range::<&[u8]>((s_ref, e_ref))? {
+                    item?;
+                    n += 1;
+                    if n >= cap {
+                        break;
+                    }
+                }
+                Ok(n)
+            }
+            (RawDb::Mem { name }, ReadTxn::Mem(guard)) => {
+                let Some(map) = guard.get(name) else {
+                    return Ok(0);
+                };
+                let (s, e) = prefix_bounds(prefix);
+                Ok(map.range::<Vec<u8>, _>((s, e)).take(cap as usize).count() as u64)
+            }
+            _ => unreachable!("mismatched RawDb and ReadTxn backend"),
+        }
+    }
 }
 
 fn mem_prefix_scan(
@@ -571,11 +767,41 @@ fn mem_prefix_scan(
     rows
 }
 
+fn sqlite_prefix_first(
+    conn: &Connection,
+    table: &str,
+    prefix: &[u8],
+) -> Result<Option<KvPair>, KvError> {
+    let mut rows = if let Some(upper) = next_prefix(prefix) {
+        let sql = format!(
+            "SELECT k, v FROM \"{}\" WHERE k >= ?1 AND k < ?2 ORDER BY k ASC LIMIT 1",
+            table
+        );
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let mut r = stmt.query(params![prefix, upper])?;
+        if let Some(row) = r.next()? {
+            Some((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+        } else {
+            None
+        }
+    } else {
+        let sql = format!("SELECT k, v FROM \"{}\" WHERE k >= ?1 ORDER BY k ASC LIMIT 1", table);
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let mut r = stmt.query(params![prefix])?;
+        if let Some(row) = r.next()? {
+            Some((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+        } else {
+            None
+        }
+    };
+    Ok(rows.take())
+}
+
 fn sqlite_prefix_scan(
     conn: &Connection,
     table: &str,
     prefix: &[u8],
-) -> Result<Vec<(Vec<u8>, Vec<u8>)>, KvError> {
+) -> Result<Vec<KvPair>, KvError> {
     let mut out = Vec::new();
     if let Some(upper) = next_prefix(prefix) {
         let sql = format!(
@@ -603,7 +829,7 @@ fn sqlite_range_scan(
     table: &str,
     start: Bound<&[u8]>,
     end: Bound<&[u8]>,
-) -> Result<Vec<(Vec<u8>, Vec<u8>)>, KvError> {
+) -> Result<Vec<KvPair>, KvError> {
     let (lo_op, lo_val) = match start {
         Bound::Included(b) => (Some(">="), Some(b)),
         Bound::Excluded(b) => (Some(">"), Some(b)),
@@ -667,7 +893,7 @@ pub enum KvStore {
     Sqlite { conn: Mutex<Connection> },
     Redb { db: redb::Database },
     Mem {
-        tables: RwLock<HashMap<String, BTreeMap<Vec<u8>, Vec<u8>>>>,
+        tables: RwLock<MemTables>,
         writer: Mutex<()>,
     },
 }
@@ -687,10 +913,10 @@ impl KvStore {
 
     /// Open or create a single-file SQLite database at `path` with WAL mode enabled.
     pub fn open_sqlite<P: AsRef<Path>>(path: P) -> Result<Self, KvError> {
-        if let Some(parent) = path.as_ref().parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = path.as_ref().parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path.as_ref())?;
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
@@ -701,10 +927,10 @@ impl KvStore {
 
     /// Open or create a pure-Rust single-file `redb` database at `path`.
     pub fn open_redb<P: AsRef<Path>>(path: P) -> Result<Self, KvError> {
-        if let Some(parent) = path.as_ref().parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent)?;
-            }
+        if let Some(parent) = path.as_ref().parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
         }
         let db = redb::Database::create(path.as_ref())?;
         Ok(Self::Redb { db })
@@ -771,7 +997,7 @@ impl KvStore {
                     committed: false,
                 }))
             }
-            KvStore::Redb { db } => Ok(WriteTxn::Redb(db.begin_write()?)),
+            KvStore::Redb { db } => Ok(WriteTxn::Redb(Box::new(db.begin_write()?))),
             KvStore::Mem { tables, writer } => {
                 let _writer = writer.lock().unwrap();
                 Ok(WriteTxn::Mem(MemWriteTxn {
@@ -827,7 +1053,7 @@ impl KvStore {
         db: &RawDb,
         start: Bound<&[u8]>,
         end: Bound<&[u8]>,
-    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, KvError> {
+    ) -> Result<Vec<KvPair>, KvError> {
         let mut out = Vec::new();
         for item in db.range(rtxn, &(start, end))? {
             let (k, v) = item?;

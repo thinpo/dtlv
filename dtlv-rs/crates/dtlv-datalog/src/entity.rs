@@ -25,7 +25,7 @@ impl<'a, 'r> Entity<'a, 'r> {
         let aid = self.conn.attr_id(attr)?;
         if self.conn.attrs.get(&aid).is_some_and(|s| s.cardinality == crate::Cardinality::Many) {
             let vals = self.conn.get_attr_many(self.rtxn, self.eid, attr)?;
-            return Ok((!vals.is_empty()).then(|| Value::Tuple(vals)));
+            return Ok((!vals.is_empty()).then_some(Value::Tuple(vals)));
         }
         self.conn.get_attr(self.rtxn, self.eid, attr)
     }

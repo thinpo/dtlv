@@ -3,11 +3,11 @@ pub mod hnsw;
 pub mod stem;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::RwLock;
 
 use hnsw::Hnsw;
 
-pub use fulltext::{analyze, tokenize, FtsConfig, FullTextIndex, Query};
+pub use fulltext::{analyze, tokenize, Analyzer, FtsConfig, FullTextIndex, Query};
 
 use dtlv_codec::EntityId;
 use dtlv_kv::{KvError, KvStore, RawDb, ReadTxn, WriteTxn};
@@ -49,7 +49,7 @@ pub struct VectorIndex {
     meta: RawDb,
     log: RawDb,
     metric: Metric,
-    graph: Mutex<Option<(u64, Hnsw)>>,
+    graph: RwLock<Option<(u64, Hnsw)>>,
     rebuilds: AtomicU64,
     incremental: AtomicU64,
 }
@@ -64,7 +64,7 @@ impl VectorIndex {
             meta,
             log,
             metric,
-            graph: Mutex::new(None),
+            graph: RwLock::new(None),
             rebuilds: AtomicU64::new(0),
             incremental: AtomicU64::new(0),
         })
@@ -123,8 +123,10 @@ impl VectorIndex {
             }
             let eid = u64::from_be_bytes(key.as_ref().try_into().unwrap());
             let vec: Vec<f32> = val
-                .chunks_exact(4)
-                .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c))
                 .collect();
             out.push((eid, vec));
         }
@@ -150,7 +152,15 @@ impl VectorIndex {
             Some(b) if b.len() == 8 => u64::from_be_bytes(b.as_ref().try_into().unwrap()),
             _ => 0,
         };
-        let mut guard = self.graph.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let guard = self.graph.read().unwrap_or_else(|e| e.into_inner());
+            if let Some((v0, graph)) = guard.as_ref()
+                && *v0 == version
+            {
+                return Ok(graph.search(query, k, EF_SEARCH));
+            }
+        }
+        let mut guard = self.graph.write().unwrap_or_else(|e| e.into_inner());
         let mut current = false;
         if let Some((v0, graph)) = guard.as_mut() {
             if *v0 == version {
@@ -179,7 +189,7 @@ impl VectorIndex {
             self.rebuilds.fetch_add(1, Ordering::Relaxed);
         }
         let graph = &guard.as_ref().expect("graph is current").1;
-        Ok(graph.search(query, k, EF_SEARCH).into_iter().collect())
+        Ok(graph.search(query, k, EF_SEARCH))
     }
 
     /// Exact top-k by scanning every vector, with bounded O(k) memory.
@@ -216,17 +226,17 @@ impl VectorIndex {
             }
             let eid = u64::from_be_bytes(key.as_ref().try_into().unwrap());
             candidate.clear();
-            for chunk in val.chunks_exact(4) {
-                candidate.push(f32::from_le_bytes(chunk.try_into().unwrap()));
+            for chunk in val.as_chunks::<4>().0 {
+                candidate.push(f32::from_le_bytes(*chunk));
             }
             let dist = compute_distance(self.metric, query, &candidate);
             if heap.len() < k {
                 heap.push(Hit(dist, eid));
-            } else if let Some(worst) = heap.peek() {
-                if dist < worst.0 {
-                    heap.pop();
-                    heap.push(Hit(dist, eid));
-                }
+            } else if let Some(worst) = heap.peek()
+                && dist < worst.0
+            {
+                heap.pop();
+                heap.push(Hit(dist, eid));
             }
         }
         let mut out: Vec<(EntityId, f32)> = heap.into_iter().map(|h| (h.1, h.0)).collect();
@@ -240,7 +250,7 @@ fn apply_op(graph: &mut Hnsw, op: &[u8]) {
     match op.first() {
         Some(&OP_UPSERT) if op.len() >= 9 => {
             let eid = u64::from_be_bytes(op[1..9].try_into().unwrap());
-            let vec: Vec<f32> = op[9..].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+            let vec: Vec<f32> = op[9..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
             graph.upsert(eid, vec);
         }
         Some(&OP_REMOVE) if op.len() == 9 => {

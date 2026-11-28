@@ -71,12 +71,7 @@ These are independent of 1.1 and 1.2 and can be taken in any order after them.
 
 ## 2. Defects found, not yet fixed
 
-- **Float equality in attribute-value indexes: fixed.** AVE keys and idoc path keys now encode zero as `+0.0`
-  (`encode_value_indexed`), and the aggregate dedupe key does too. Tests: `float_index_test`.
-- **Float equality in EAV point lookups: open decision.** Datoms store the sign of zero as written, so an entity that
-  holds `-0.0` does not match a `0.0` point lookup on that entity (`(Some(e), Some(v))` in `eval_clauses`), and
-  asserting `0.0` on it adds a second datom. Value equality says these are the same. Options: canonicalize zero in
-  EAV keys too (reading back returns `0.0`), or keep the distinction and document it. Decide before 1.1.
+- **Float equality in attribute-value indexes and EAV keys: fixed.** EAV, AEV, AVE keys, idoc path keys, and the aggregate dedupe key all route through `encode_value_indexed` (which canonicalizes `-0.0` to `+0.0`). Tests: `float_index_test`.
 - **Live WAL abort path: tested.** A test-only switch makes the next store commit fail after its log record is
   appended. The test checks the failed transaction is invisible, the log holds an abort marker, the connection keeps
   working, and the aborted record is not replayed after restart (`wal_abort_tests` in `lib.rs`).

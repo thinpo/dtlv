@@ -11,6 +11,9 @@ use dtlv_codec::{decode_escaped_bytes, encode_escaped_bytes};
 
 use crate::{KvError, KvStore, RawDb, ReadTxn, WriteTxn};
 
+type KvPair = (Vec<u8>, Vec<u8>);
+type ListGroup = (Vec<u8>, Vec<Vec<u8>>);
+
 #[derive(Clone)]
 pub struct ListDb {
     db: RawDb,
@@ -73,7 +76,7 @@ impl ListDb {
     }
 
     /// Every distinct key with its sorted values, in key order.
-    pub fn all(&self, rtxn: &ReadTxn<'_>) -> Result<Vec<(Vec<u8>, Vec<Vec<u8>>)>, KvError> {
+    pub fn all(&self, rtxn: &ReadTxn<'_>) -> Result<Vec<ListGroup>, KvError> {
         let mut out: Vec<(Vec<u8>, Vec<Vec<u8>>)> = Vec::new();
         for item in self.db.iter(rtxn)? {
             let (k, _) = item?;
@@ -113,7 +116,7 @@ impl RawDb {
     }
 
     /// The entry at zero-based position `n` in key order.
-    pub fn by_rank(&self, rtxn: &ReadTxn<'_>, n: u64) -> Result<Option<(Vec<u8>, Vec<u8>)>, KvError> {
+    pub fn by_rank(&self, rtxn: &ReadTxn<'_>, n: u64) -> Result<Option<KvPair>, KvError> {
         match self.iter(rtxn)?.nth(n as usize) {
             Some(item) => {
                 let (k, v) = item?;
@@ -139,7 +142,7 @@ impl RawDb {
     }
 
     /// The first `n` entries in key order.
-    pub fn first_n(&self, rtxn: &ReadTxn<'_>, n: usize) -> Result<Vec<(Vec<u8>, Vec<u8>)>, KvError> {
+    pub fn first_n(&self, rtxn: &ReadTxn<'_>, n: usize) -> Result<Vec<KvPair>, KvError> {
         let mut out = Vec::with_capacity(n);
         for item in self.iter(rtxn)?.take(n) {
             let (k, v) = item?;

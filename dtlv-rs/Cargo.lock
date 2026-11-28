@@ -121,7 +121,7 @@ dependencies = [
  "dtlv-codec",
  "dtlv-kv",
  "dtlv-search",
- "heed",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
@@ -145,7 +145,6 @@ version = "0.1.0"
 dependencies = [
  "dtlv-codec",
  "dtlv-kv",
- "heed",
  "tempfile",
  "thiserror",
 ]

@@ -270,7 +270,7 @@ fn step5(w: &mut Vec<u8>, r1: usize, r2: usize) {
         if stem.len() >= r2 || (stem.len() >= r1 && !short_syllable_end(stem)) {
             w.pop();
         }
-    } else if n >= 2 && w[n - 1] == b'l' && w[n - 2] == b'l' && n - 1 >= r2 {
+    } else if n >= 2 && w[n - 1] == b'l' && w[n - 2] == b'l' && n > r2 {
         w.pop();
     }
 }

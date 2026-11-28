@@ -57,6 +57,6 @@ fn deep_documents_fall_back_to_the_extremes_without_blowing_up() {
     conn.transact(&[TxItem::Assert(None, vec![(":d/doc".into(), idoc_value(&json!({"deep": v}).to_string()).unwrap())])])
         .unwrap();
     let mut path = vec![key("deep")];
-    path.extend(std::iter::repeat(PathSeg::Index(0)).take(7));
+    path.extend(std::iter::repeat_n(PathSeg::Index(0), 7));
     assert_eq!(count(&conn, path, "deep"), 1);
 }

@@ -74,7 +74,7 @@ fn index_follows_the_patched_document() {
     assert_eq!(matches(&conn, json!({"tags": "a"})), 1);
     patch(&conn, e, vec![PatchOp::Conj(vec![key("tags")], json!("q"))]).unwrap();
     assert_eq!(matches(&conn, json!({"tags": "q"})), 1);
-    assert_eq!(idoc_get(&stored(&conn, e), &[key("status")].to_vec()), Some(json!("retired")));
+    assert_eq!(idoc_get(&stored(&conn, e), &[key("status")]), Some(json!("retired")));
 }
 
 #[test]

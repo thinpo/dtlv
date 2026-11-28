@@ -315,13 +315,38 @@ pub fn encode_vae_key(target: EntityId, a: AttrId, src: EntityId, out: &mut Vec<
     out.extend_from_slice(&src.to_be_bytes());
 }
 
+const CRC32_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut c = i as u32;
+        let mut j = 0;
+        while j < 8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+            j += 1;
+        }
+        table[i] = c;
+        i += 1;
+    }
+    table
+};
+
+/// Standard IEEE 802.3 CRC-32 checksum.
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut c = !0u32;
+    for &b in data {
+        c = (c >> 8) ^ CRC32_TABLE[((c ^ b as u32) & 0xff) as usize];
+    }
+    !c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn roundtrip_and_ordering() {
-        let vals = vec![
+        let vals = [
             Value::I64(i64::MIN),
             Value::I64(-100),
             Value::I64(0),
@@ -343,7 +368,7 @@ mod tests {
             assert_eq!(decode_value(b).unwrap(), *v);
         }
 
-        let floats = vec![-1e10_f64, -1.5, -0.001, 0.0, 0.001, 1.5, 1e10];
+        let floats = [-1e10_f64, -1.5, -0.001, 0.0, 0.001, 1.5, 1e10];
         let f_enc: Vec<Vec<u8>> = floats
             .iter()
             .map(|&f| {
@@ -372,5 +397,81 @@ mod tests {
         assert!(k_aa.starts_with(&pref_aa));
         assert!(!k_aapl.starts_with(&pref_aa));
         assert_eq!(decode_ave_entity(&k_aa).unwrap(), 10);
+    }
+
+    #[test]
+    fn escaped_bytes_nested_tuples_special_floats_and_errors() {
+        // Escaped bytes with embedded 0x00 and 0x01 preserve order and roundtrip.
+        let raws: [&[u8]; 5] = [b"", b"\x00", b"\x00\x00", b"\x00\x01", b"\x01"];
+        let mut encs = Vec::new();
+        for raw in raws {
+            let mut buf = Vec::new();
+            encode_escaped_bytes(raw, &mut buf);
+            let (dec, rest) = decode_escaped_bytes(&buf).unwrap();
+            assert_eq!(dec.as_slice(), raw);
+            assert!(rest.is_empty());
+            encs.push(buf);
+        }
+        for i in 0..encs.len() - 1 {
+            assert!(encs[i] < encs[i + 1], "escaped sort order broken at {i}");
+        }
+
+        // Special float ordering (-inf < -1.0 < -0.0 == +0.0 < subnormal < +inf)
+        let ordered_f = [
+            f64::NEG_INFINITY,
+            -f64::MAX,
+            -1.0,
+            -f64::MIN_POSITIVE,
+            0.0,
+            f64::MIN_POSITIVE,
+            1.0,
+            f64::MAX,
+            f64::INFINITY,
+        ];
+        for i in 0..ordered_f.len() - 1 {
+            let mut a = Vec::new();
+            let mut b = Vec::new();
+            encode_value(&Value::F64(ordered_f[i]), &mut a);
+            encode_value(&Value::F64(ordered_f[i + 1]), &mut b);
+            assert!(a < b);
+        }
+
+        // Nested tuples with -0.0 and embedded NUL strings
+        let t_neg = Value::Tuple(vec![
+            Value::Tuple(vec![Value::F64(-0.0), Value::Str("a\0b".into())]),
+            Value::Bytes(vec![0, 1, 0]),
+            Value::Instant(-1000),
+            Value::Uuid([7u8; 16]),
+            Value::Bool(true),
+            Value::Doc("{}".into()),
+        ]);
+        let t_pos = Value::Tuple(vec![
+            Value::Tuple(vec![Value::F64(0.0), Value::Str("a\0b".into())]),
+            Value::Bytes(vec![0, 1, 0]),
+            Value::Instant(-1000),
+            Value::Uuid([7u8; 16]),
+            Value::Bool(true),
+            Value::Doc("{}".into()),
+        ]);
+        let mut e_neg = Vec::new();
+        let mut e_pos = Vec::new();
+        encode_value_indexed(&t_neg, &mut e_neg);
+        encode_value_indexed(&t_pos, &mut e_pos);
+        assert_eq!(e_neg, e_pos);
+        assert_eq!(decode_value(&e_pos).unwrap(), t_pos);
+
+        // Decode error cases
+        assert!(matches!(decode_value(&[]), Err(CodecError::UnexpectedEof)));
+        assert!(matches!(decode_value(&[0xff]), Err(CodecError::InvalidTag(0xff))));
+        assert!(matches!(decode_value(&[0x01]), Err(CodecError::UnexpectedEof)));
+        assert!(matches!(decode_value(&[0x02, 1, 2]), Err(CodecError::UnexpectedEof)));
+        assert!(matches!(decode_value(&[0x09, 1, 2]), Err(CodecError::UnexpectedEof)));
+        assert!(matches!(decode_value(&[0x07, 0xff, 0xfe]), Err(CodecError::InvalidUtf8)));
+        assert!(matches!(decode_escaped_bytes(&[0x00]), Err(CodecError::UnexpectedEof)));
+        assert!(matches!(decode_escaped_bytes(&[0x00, 0x02]), Err(CodecError::InvalidEscape)));
+        assert!(matches!(decode_ave_entity(&[1, 2, 3]), Err(CodecError::UnexpectedEof)));
+
+        assert_eq!(crc32(b""), 0);
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
     }
 }

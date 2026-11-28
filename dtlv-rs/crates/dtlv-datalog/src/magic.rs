@@ -91,7 +91,7 @@ pub fn rewrite(rule_map: &HashMap<String, Vec<RuleDef>>, goal: &str, args: &[Exp
             });
         }
         for def in rule_map.get(&pred)? {
-            if !conjunctive(&def.body) {
+            if !conjunctive(&def.body) || def.params.len() != a.len() {
                 return None;
             }
             let mut bound: HashSet<String> = def

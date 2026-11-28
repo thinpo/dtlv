@@ -8,10 +8,10 @@
 //! first record that is short or fails its checksum, and truncates the file there (a torn tail from a crash).
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::Path;
 
-use dtlv_codec::{decode_value, encode_value, Value};
+use dtlv_codec::{crc32, decode_value, encode_value, Value};
 
 use crate::{EntityRef, PatchOp, PathSeg, TxItem, TxVal};
 
@@ -26,17 +26,6 @@ pub struct Wal {
     file: File,
     durability: Durability,
     next_lsn: u64,
-}
-
-fn crc32(data: &[u8]) -> u32 {
-    let mut c = !0u32;
-    for &b in data {
-        c ^= b as u32;
-        for _ in 0..8 {
-            c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
-        }
-    }
-    !c
 }
 
 fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
@@ -285,9 +274,13 @@ impl<'a> Reader<'a> {
         })
     }
 
+    fn bounded_cap(&self, n: u32) -> usize {
+        (n as usize).min(self.buf.len() - self.pos)
+    }
+
     fn path(&mut self) -> DecodeResult<Vec<PathSeg>> {
         let n = self.u32()?;
-        let mut out = Vec::with_capacity(n as usize);
+        let mut out = Vec::with_capacity(self.bounded_cap(n));
         for _ in 0..n {
             out.push(match self.u8()? {
                 0 => PathSeg::Key(self.string()?),
@@ -324,7 +317,7 @@ impl<'a> Reader<'a> {
                     _ => Some(self.u64()?),
                 };
                 let n = self.u32()?;
-                let mut pairs = Vec::with_capacity(n as usize);
+                let mut pairs = Vec::with_capacity(self.bounded_cap(n));
                 for _ in 0..n {
                     pairs.push((self.string()?, self.value()?));
                 }
@@ -333,7 +326,7 @@ impl<'a> Reader<'a> {
             1 => {
                 let r = self.entity_ref()?;
                 let n = self.u32()?;
-                let mut pairs = Vec::with_capacity(n as usize);
+                let mut pairs = Vec::with_capacity(self.bounded_cap(n));
                 for _ in 0..n {
                     pairs.push((self.string()?, self.tx_val()?));
                 }
@@ -348,7 +341,7 @@ impl<'a> Reader<'a> {
                 let a = self.string()?;
                 let old = self.value()?;
                 let n = self.u32()?;
-                let mut ops = Vec::with_capacity(n as usize);
+                let mut ops = Vec::with_capacity(self.bounded_cap(n));
                 for _ in 0..n {
                     ops.push(self.patch_op()?);
                 }
@@ -358,7 +351,7 @@ impl<'a> Reader<'a> {
                 let e = self.u64()?;
                 let a = self.string()?;
                 let n = self.u32()?;
-                let mut ops = Vec::with_capacity(n as usize);
+                let mut ops = Vec::with_capacity(self.bounded_cap(n));
                 for _ in 0..n {
                     ops.push(self.patch_op()?);
                 }
@@ -384,25 +377,39 @@ fn committed(records: &[Record]) -> Vec<(u64, Vec<TxItem>)> {
         .collect()
 }
 
-/// Parses the valid prefix of the log. Returns the records and the byte length of that prefix.
-fn parse(bytes: &[u8]) -> (Vec<Record>, usize) {
+/// Streams the valid prefix of the log. Returns the records, the valid byte length, and the file length.
+fn read_valid_prefix(path: &Path) -> std::io::Result<(Vec<Record>, u64, u64)> {
+    let f = File::open(path)?;
+    let file_len = f.metadata()?.len();
+    let mut reader = BufReader::new(f);
     let mut records = Vec::new();
-    let mut pos = 0;
-    while bytes.len() - pos >= 8 {
-        let len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
-        let crc = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap());
-        let start = pos + 8;
-        if bytes.len() - start < len || crc32(&bytes[start..start + len]) != crc {
+    let mut pos = 0u64;
+    let mut hdr = [0u8; 8];
+    let mut payload = Vec::new();
+    while file_len.saturating_sub(pos) >= 8 {
+        if reader.read_exact(&mut hdr).is_err() {
             break;
         }
-        let mut r = Reader { buf: &bytes[start..start + len], pos: 0 };
+        let len = u32::from_le_bytes(hdr[0..4].try_into().unwrap()) as u64;
+        let crc = u32::from_le_bytes(hdr[4..8].try_into().unwrap());
+        if len > file_len - pos - 8 {
+            break;
+        }
+        payload.resize(len as usize, 0);
+        if reader.read_exact(&mut payload).is_err() {
+            break;
+        }
+        if crc32(&payload) != crc {
+            break;
+        }
+        let mut r = Reader { buf: &payload, pos: 0 };
         let parsed = (|| -> DecodeResult<Record> {
             let lsn = r.u64()?;
             let n = r.u32()?;
             if n == ABORT_COUNT {
                 return Ok((lsn, None));
             }
-            let mut items = Vec::with_capacity(n as usize);
+            let mut items = Vec::with_capacity(r.bounded_cap(n));
             for _ in 0..n {
                 items.push(r.item()?);
             }
@@ -412,29 +419,29 @@ fn parse(bytes: &[u8]) -> (Vec<Record>, usize) {
             Ok(rec) => records.push(rec),
             Err(_) => break,
         }
-        pos = start + len;
+        pos += 8 + len;
     }
-    (records, pos)
+    Ok((records, pos, file_len))
 }
+
+type WalBatch = (u64, Vec<TxItem>);
 
 impl Wal {
     /// Opens (or creates) the log at `path`, truncating any torn tail. Returns the valid records and the
     /// log, with the next LSN set after both the records and `min_lsn` (the last LSN known to be applied).
-    pub fn open(path: &Path, durability: Durability, min_lsn: u64) -> Result<(Wal, Vec<(u64, Vec<TxItem>)>), crate::DatalogError> {
-        let mut bytes = Vec::new();
-        if path.exists() {
-            File::open(path)
-                .and_then(|mut f| f.read_to_end(&mut bytes))
-                .map_err(|e| crate::DatalogError::Wal(e.to_string()))?;
-        }
-        let (records, valid) = parse(&bytes);
+    pub fn open(path: &Path, durability: Durability, min_lsn: u64) -> Result<(Wal, Vec<WalBatch>), crate::DatalogError> {
+        let (records, valid, file_len) = if path.exists() {
+            read_valid_prefix(path).map_err(|e| crate::DatalogError::Wal(e.to_string()))?
+        } else {
+            (Vec::new(), 0, 0)
+        };
         let file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(path)
             .map_err(|e| crate::DatalogError::Wal(e.to_string()))?;
-        if valid < bytes.len() {
-            file.set_len(valid as u64)
+        if valid < file_len {
+            file.set_len(valid)
                 .and_then(|_| file.sync_all())
                 .map_err(|e| crate::DatalogError::Wal(e.to_string()))?;
         }
@@ -502,11 +509,8 @@ impl Wal {
 
 /// Reads the valid records of a log file without changing it.
 pub fn read_records(path: &Path) -> Result<Vec<(u64, Vec<TxItem>)>, crate::DatalogError> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .and_then(|mut f| f.read_to_end(&mut bytes))
-        .map_err(|e| crate::DatalogError::Wal(e.to_string()))?;
-    Ok(committed(&parse(&bytes).0))
+    let (records, _, _) = read_valid_prefix(path).map_err(|e| crate::DatalogError::Wal(e.to_string()))?;
+    Ok(committed(&records))
 }
 
 #[cfg(test)]

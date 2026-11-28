@@ -6,7 +6,6 @@ edition.workspace = true
 [dependencies]
 dtlv-codec = { path = "../dtlv-codec" }
 dtlv-kv = { path = "../dtlv-kv" }
-heed.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

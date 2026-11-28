@@ -78,6 +78,18 @@ fn term_vars(t: &ExprTerm, out: &mut HashSet<String>) {
     }
 }
 
+fn bind_after_clause(c: &Clause, bound: &mut HashSet<String>) {
+    match c {
+        Clause::Not(_) | Clause::NotJoin(..) => {}
+        Clause::OrJoin(join, _) => {
+            for v in join {
+                bound.insert(v.clone());
+            }
+        }
+        other => clause_vars(other, bound),
+    }
+}
+
 /// Every variable a clause mentions. Used to track what is bound after it.
 pub(crate) fn clause_vars(c: &Clause, out: &mut HashSet<String>) {
     match c {
@@ -139,19 +151,11 @@ impl Conn {
     fn count_capped(&self, rtxn: &ReadTxn<'_>, aid: u32, val: &Value) -> Result<u64, DatalogError> {
         let mut pref = Vec::with_capacity(32);
         encode_av_prefix(aid, val, &mut pref);
-        let mut n = 0;
-        for item in self.ave.prefix_iter(rtxn, &pref)? {
-            item?;
-            n += 1;
-            if n >= COUNT_CAP {
-                break;
-            }
-        }
-        Ok(n)
+        Ok(self.ave.prefix_count_capped(rtxn, &pref, COUNT_CAP)?)
     }
 
     /// Estimated cost and access path of a datom clause under the current bindings.
-    fn datom_cost(&self, rtxn: &ReadTxn<'_>, e: &ExprTerm, a: &str, v: &ExprTerm, bound: &HashSet<String>) -> Result<(u64, Access), DatalogError> {
+    fn datom_cost(&self, rtxn: Option<&ReadTxn<'_>>, e: &ExprTerm, a: &str, v: &ExprTerm, bound: &HashSet<String>) -> Result<(u64, Access), DatalogError> {
         let known = |t: &ExprTerm| match t {
             ExprTerm::Val(_) => true,
             ExprTerm::Var(x) => bound.contains(x),
@@ -167,8 +171,8 @@ impl Conn {
         Ok(match (e_known, v_known) {
             (true, true) => (1, Access::EavPoint),
             (true, false) => (2, Access::EavPrefix),
-            (false, true) if indexed => match v {
-                ExprTerm::Val(val) => (self.count_capped(rtxn, aid, val)?.max(1), Access::AveRange),
+            (false, true) if indexed => match (rtxn, v) {
+                (Some(r), ExprTerm::Val(val)) => (self.count_capped(r, aid, val)?.max(1), Access::AveRange),
                 _ => (10, Access::AveRange),
             },
             _ => (SCAN_COST, Access::EavScan),
@@ -176,7 +180,18 @@ impl Conn {
     }
 
     /// Reorders the datom clauses inside each contiguous run, cheapest first, and leaves every other clause in place.
+    /// Nested `or`/`or-join`/`not`/`not-join` bodies are planned recursively under their scoped bindings.
     pub(crate) fn plan_clauses(&self, rtxn: &ReadTxn<'_>, bound: &HashSet<String>, clauses: Vec<Clause>) -> Result<Vec<Clause>, DatalogError> {
+        self.plan_clauses_opt(Some(rtxn), bound, clauses)
+    }
+
+    /// Structural planner for `prepare_query`, which must not open a second `ReadTxn` on LMDB threads
+    /// that already hold one.
+    pub(crate) fn plan_clauses_static(&self, bound: &HashSet<String>, clauses: Vec<Clause>) -> Result<Vec<Clause>, DatalogError> {
+        self.plan_clauses_opt(None, bound, clauses)
+    }
+
+    fn plan_clauses_opt(&self, rtxn: Option<&ReadTxn<'_>>, bound: &HashSet<String>, clauses: Vec<Clause>) -> Result<Vec<Clause>, DatalogError> {
         let mut bound = bound.clone();
         let mut out = Vec::with_capacity(clauses.len());
         let mut run: Vec<Clause> = Vec::new();
@@ -186,14 +201,46 @@ impl Conn {
                 continue;
             }
             self.order_run(rtxn, std::mem::take(&mut run), &mut bound, &mut out)?;
-            clause_vars(&c, &mut bound);
-            out.push(c);
+            let planned = match c {
+                Clause::Or(branches) => {
+                    let mut pb = Vec::with_capacity(branches.len());
+                    for b in branches {
+                        pb.push(self.plan_clauses_opt(rtxn, &bound, b)?);
+                    }
+                    let c2 = Clause::Or(pb);
+                    clause_vars(&c2, &mut bound);
+                    c2
+                }
+                Clause::OrJoin(join, branches) => {
+                    let mut pb = Vec::with_capacity(branches.len());
+                    for b in branches {
+                        pb.push(self.plan_clauses_opt(rtxn, &bound, b)?);
+                    }
+                    let c2 = Clause::OrJoin(join, pb);
+                    bind_after_clause(&c2, &mut bound);
+                    c2
+                }
+                Clause::Not(inner) => {
+                    let pi = self.plan_clauses_opt(rtxn, &bound, inner)?;
+                    Clause::Not(pi)
+                }
+                Clause::NotJoin(join, inner) => {
+                    let scoped: HashSet<String> = join.iter().filter(|v| bound.contains(*v)).cloned().collect();
+                    let pi = self.plan_clauses_opt(rtxn, &scoped, inner)?;
+                    Clause::NotJoin(join, pi)
+                }
+                other => {
+                    bind_after_clause(&other, &mut bound);
+                    other
+                }
+            };
+            out.push(planned);
         }
         self.order_run(rtxn, run, &mut bound, &mut out)?;
         Ok(out)
     }
 
-    fn order_run(&self, rtxn: &ReadTxn<'_>, mut run: Vec<Clause>, bound: &mut HashSet<String>, out: &mut Vec<Clause>) -> Result<(), DatalogError> {
+    fn order_run(&self, rtxn: Option<&ReadTxn<'_>>, mut run: Vec<Clause>, bound: &mut HashSet<String>, out: &mut Vec<Clause>) -> Result<(), DatalogError> {
         while !run.is_empty() {
             let mut best: Option<(usize, u64)> = None;
             for (i, c) in run.iter().enumerate() {
@@ -220,11 +267,11 @@ impl Conn {
         let mut steps = Vec::with_capacity(clauses.len());
         for c in &clauses {
             let (estimated_rows, access) = match c {
-                Clause::Datom(e, a, v) => self.datom_cost(rtxn, e, a, v, &bound)?,
+                Clause::Datom(e, a, v) => self.datom_cost(Some(rtxn), e, a, v, &bound)?,
                 _ => (0, Access::Other),
             };
             steps.push(PlanStep { clause: label(c), access, estimated_rows });
-            clause_vars(c, &mut bound);
+            bind_after_clause(c, &mut bound);
         }
         Ok(steps)
     }

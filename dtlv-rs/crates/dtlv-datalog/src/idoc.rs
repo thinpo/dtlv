@@ -22,7 +22,7 @@ const JOB_DEL: u8 = 1;
 const IDOC_JOB_SEQ_KEY: &[u8] = b"__idoc_job_seq";
 
 /// One step of a document path. `Index` addresses one array element.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PathSeg {
     Key(String),
     Index(u32),

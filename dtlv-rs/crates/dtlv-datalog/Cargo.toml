@@ -7,7 +7,7 @@ edition.workspace = true
 dtlv-codec = { path = "../dtlv-codec" }
 dtlv-kv = { path = "../dtlv-kv" }
 dtlv-search = { path = "../dtlv-search" }
-heed.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 serde_json.workspace = true
 
