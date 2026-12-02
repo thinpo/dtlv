@@ -1,0 +1,7 @@
+#!/bin/bash
+# ers — elle Rust runtime (ers)
+# Usage: ers [-q] [script.q] or pipe expressions to stdin
+dir="$(cd "$(dirname "$0")" && pwd)"
+# Incremental release build: a no-op when sources are unchanged, so no cargo run per call.
+cargo build --quiet --release --manifest-path "$dir/Cargo.toml" || exit $?
+exec "$dir/target/release/elle" -q "$@"

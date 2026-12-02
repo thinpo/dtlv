@@ -1,0 +1,17 @@
+[package]
+name = "elle"
+version = "0.1.0"
+edition = "2021"
+description = "Rust reimplementation of the elle kdb+/q-dialect interpreter core"
+
+[lib]
+name = "elle"
+path = "src/lib.rs"
+
+[[bin]]
+name = "elle"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
